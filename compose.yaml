@@ -1,0 +1,83 @@
+name: nexsuite-00a
+services:
+  postgres:
+    image: postgres:17.9-alpine
+    mem_limit: 384m
+    environment:
+      POSTGRES_DB: nexsuite
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?generate .env}
+      PROBE_PASSWORD: ${PROBE_PASSWORD:?generate .env}
+    ports: ["127.0.0.1:${PGPORT:-5432}:5432"]
+    volumes:
+      - pg:/var/lib/postgresql/data
+      - ./infra/postgres/init.sh:/docker-entrypoint-initdb.d/01-probe.sh:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "PGPASSWORD=$$PROBE_PASSWORD psql -h 127.0.0.1 -U nex_probe -d nexsuite -c 'SELECT 1' >/dev/null",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  cache:
+    image: redis:7.4.8-alpine
+    mem_limit: 160m
+    environment:
+      REDISCLI_AUTH: ${CACHE_PASSWORD:?generate .env}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        printf 'requirepass %s\n' "$$REDISCLI_AUTH" > /tmp/redis.conf
+        chown redis:redis /tmp/redis.conf
+        exec docker-entrypoint.sh redis-server /tmp/redis.conf --maxmemory 64mb --maxmemory-policy allkeys-lru --appendonly no --save ""
+    ports: ["127.0.0.1:${CACHE_PORT:-6379}:6379"]
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  queue:
+    image: redis:7.4.8-alpine
+    mem_limit: 160m
+    environment:
+      REDISCLI_AUTH: ${QUEUE_PASSWORD:?generate .env}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        printf 'requirepass %s\n' "$$REDISCLI_AUTH" > /tmp/redis.conf
+        chown redis:redis /tmp/redis.conf
+        exec docker-entrypoint.sh redis-server /tmp/redis.conf --maxmemory 64mb --maxmemory-policy noeviction --appendonly yes --save ""
+    ports: ["127.0.0.1:${QUEUE_PORT:-6380}:6379"]
+    volumes: [queue:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  storage:
+    image: chrislusf/seaweedfs@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    mem_limit: 384m
+    environment:
+      AWS_ACCESS_KEY_ID: nex_local
+      AWS_SECRET_ACCESS_KEY: ${STORE_PASSWORD:?generate .env}
+      S3_BUCKET: nexsuite-local
+    command: mini -dir=/data
+    ports: ["127.0.0.1:${STORE_PORT:-9000}:8333"]
+    volumes: [store:/data]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status && wget -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q 403",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+volumes:
+  pg:
+  queue:
+  store:

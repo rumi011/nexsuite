@@ -1,0 +1,9 @@
+{
+  "name": "@nexsuite/shared",
+  "private": true,
+  "version": "0.0.0",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -1,0 +1,10 @@
+packages:
+  - apps/*
+  - packages/*
+  - tests/00b
+  - tests/00c
+savePrefix: ""
+onlyBuiltDependencies:
+  - sharp
+overrides:
+  "@prisma/config>effect": "3.22.1"

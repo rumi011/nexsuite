@@ -1,0 +1,21 @@
+{
+  "name": "@nexsuite/web",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "build": "next build --webpack",
+    "typecheck": "tsc --noEmit",
+    "start": "next start -H 127.0.0.1",
+    "dev": "next dev -H 127.0.0.1"
+  },
+  "dependencies": {
+    "next": "16.5.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@nexsuite/ui": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0"
+  }
+}

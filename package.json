@@ -1,0 +1,26 @@
+{
+  "name": "@nexsuite/workspace",
+  "private": true,
+  "version": "0.0.0",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": "22.21.1"
+  },
+  "scripts": {
+    "typecheck": "corepack pnpm -r --if-present typecheck",
+    "build": "corepack pnpm -r --if-present build",
+    "lint": "eslint apps packages tests scripts --max-warnings 0",
+    "format": "prettier --check apps packages scripts tests infra *.json *.yaml *.mjs",
+    "test": "node --test tests/unit.test.mjs",
+    "smoke": "node --test tests/smoke.test.mjs",
+    "test:00c": "corepack pnpm --filter @nexsuite/tenant-poc generate && node tests/00b/run.mjs --license",
+    "test:00b": "corepack pnpm --filter @nexsuite/tenant-poc integration"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3",
+    "eslint": "10.17.0",
+    "typescript-eslint": "8.76.0",
+    "prettier": "3.10.3"
+  }
+}

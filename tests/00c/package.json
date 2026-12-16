@@ -1,0 +1,12 @@
+{
+  "name": "@nexsuite/license-poc",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ioredis": "5.10.0",
+    "pg": "8.23.1"
+  },
+  "scripts": {
+    "typecheck": "corepack pnpm --filter @nexsuite/tenant-poc generate \u0026\u0026 tsc --noEmit"
+  }
+}

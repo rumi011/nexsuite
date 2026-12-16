@@ -1,0 +1,23 @@
+name: Foundation checkpoints
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  foundation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.21.1
+      - run: corepack pnpm install --frozen-lockfile
+      - run: node scripts/env.mjs --create
+      - run: docker compose up -d --wait
+      - run: corepack pnpm format && corepack pnpm lint && corepack pnpm typecheck
+      - run: corepack pnpm test && corepack pnpm build
+      - run: node scripts/verify-processes.mjs
+      - run: corepack pnpm test:00b
+      - run: corepack pnpm test:00c
+      - run: corepack pnpm audit
+      - if: always()
+        run: docker compose stop

@@ -1,0 +1,36 @@
+generator client {
+ provider = "prisma-client"
+ moduleFormat = "esm"
+ importFileExtension = "ts"
+ output = "../.local/client"
+}
+datasource db {
+ provider = "postgresql"
+}
+model Booking {
+ tenant String @db.Uuid
+ id String @db.Uuid
+ amount Decimal @db.Decimal(18,2)
+ seat String @db.Uuid
+ voucher Voucher?
+ @@id([tenant,id])
+ @@map("booking")
+}
+model Voucher {
+ tenant String @db.Uuid
+ id String @db.Uuid
+ booking Booking @relation(fields:[tenant,id],references:[tenant,id])
+ lines Entry[]
+ @@id([tenant,id])
+ @@map("voucher")
+}
+model Entry {
+ tenant String @db.Uuid
+ id String @db.Uuid
+ side String
+ amount Decimal @db.Decimal(18,2)
+ voucher Voucher @relation(fields:[tenant,id],references:[tenant,id])
+ @@id([tenant,id,side])
+ @@map("entry")
+}
+
