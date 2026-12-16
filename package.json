@@ -13,8 +13,9 @@
     "format": "prettier --check apps packages scripts tests infra *.json *.yaml *.mjs",
     "test": "node --test tests/unit.test.mjs",
     "smoke": "node --test tests/smoke.test.mjs",
+    "test:00b": "corepack pnpm --filter @nexsuite/tenant-poc integration",
     "test:00c": "corepack pnpm --filter @nexsuite/tenant-poc generate && node tests/00b/run.mjs --license",
-    "test:00b": "corepack pnpm --filter @nexsuite/tenant-poc integration"
+    "test:00d": "corepack pnpm --filter @nexsuite/resilience-poc integration"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

@@ -1,0 +1,17 @@
+{
+  "name": "@nexsuite/resilience-poc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "integration": "node verify.mjs"
+  },
+  "dependencies": {
+    "bullmq": "6.7.15",
+    "ioredis": "5.10.0",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  }
+}

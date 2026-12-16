@@ -18,6 +18,7 @@ jobs:
       - run: node scripts/verify-processes.mjs
       - run: corepack pnpm test:00b
       - run: corepack pnpm test:00c
+      - run: corepack pnpm test:00d
       - run: corepack pnpm audit
       - if: always()
         run: docker compose stop

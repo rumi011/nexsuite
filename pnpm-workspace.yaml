@@ -3,6 +3,7 @@ packages:
   - packages/*
   - tests/00b
   - tests/00c
+  - tests/00d
 savePrefix: ""
 onlyBuiltDependencies:
   - sharp
