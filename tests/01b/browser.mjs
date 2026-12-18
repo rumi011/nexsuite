@@ -46,6 +46,7 @@ export async function startReview(apiPort, port) {
       cwd: fileURLToPath(new URL("../../apps/web/", import.meta.url)),
       windowsHide: true,
       stdio: "ignore",
+      env: { ...process.env, API_PORT: String(apiPort) },
     },
   );
   const proxy = createServer((incoming, response) => {
@@ -90,7 +91,7 @@ export async function startReview(apiPort, port) {
     throw error;
   }
 }
-export async function verifyBrowser(edge, origin, account, code) {
+export async function verifyBrowser(edge, origin, account, code, role) {
   const debuggingPort = await freePort();
   const profile = await mkdtemp(join(tmpdir(), "nexsuite-edge-"));
   const browser = spawn(
@@ -194,28 +195,166 @@ export async function verifyBrowser(edge, origin, account, code) {
         "document.querySelector('form button:not([disabled])') !== null",
       ),
     );
-    await screenshot("login");
+    await evaluate(`(() => {
+      const select=document.querySelector('select[name="realm"]');
+      select.value=${JSON.stringify(account.realm)};
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+    })()`);
+    await waitFor(() =>
+      evaluate(
+        `Boolean(document.querySelector('input[name="company"]')) === ${account.realm === "company"}`,
+      ),
+    );
+    await screenshot("login-" + role.toLowerCase());
     await evaluate(`(() => {
      const values=${JSON.stringify({ ...account, code: code() })};
      for(const name of ['company','login','password','code']){
        const field=document.querySelector('input[name="'+name+'"]');
+       if(!field)continue;
        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,values[name]);
        field.dispatchEvent(new Event('input',{bubbles:true}));
      }
      document.querySelector('form').requestSubmit();
    })()`);
     await waitFor(() =>
-      evaluate("document.querySelector('h1')?.textContent === 'Your session'"),
+      evaluate(
+        "/^(Platform|Company) overview$/.test(document.querySelector('h1')?.textContent)",
+      ),
     );
-    await screenshot("session");
+    assert.ok(
+      await evaluate(
+        `document.querySelector('summary').textContent.toLowerCase().includes(${JSON.stringify(role.replaceAll("_", " ").toLowerCase())})`,
+      ),
+      "Expected authenticated role",
+    );
+    assert.equal(await evaluate("location.pathname"), "/dashboard");
+    await screenshot("session-" + role.toLowerCase());
+    if (role === "SUPER_ADMIN") {
+      await evaluate(
+        "Array.from(document.querySelectorAll('main a')).find(a=>a.getAttribute('href')==='/companies').click()",
+      );
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('h1')?.textContent === 'Companies' && document.querySelector('.ns-table') !== null",
+        ),
+      );
+      await screenshot("company-registry");
+      await evaluate(
+        "Array.from(document.querySelectorAll('button')).find(button=>button.textContent==='Register company').click()",
+      );
+      await waitFor(() =>
+        evaluate("document.querySelector('input[name=code]') !== null"),
+      );
+      await screenshot("company-onboarding");
+      await evaluate(`(() => {
+        const values={code:"browser-onboarding",legal:"Browser Agency Ltd",name:"Browser Agency",owner:"Review Owner",phone:"+8801700000000",email:"owner@example.invalid",address:"Synthetic office",adminEmail:"admin@example.invalid"};
+        for(const [name,value] of Object.entries(values)){
+          const field=document.querySelector('input[name="'+name+'"]');
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,value);
+          field.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+        document.querySelector('input[name=verticals][value=TOUR]').click();
+        document.querySelector('.ns-registry-form').requestSubmit();
+      })()`);
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('.ns-table')?.textContent.includes('Browser Agency')",
+        ),
+      );
+      await screenshot("company-registry-saved");
+      await cdp("Page.navigate", { url: origin + "/dashboard" });
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('h1')?.textContent === 'Platform overview'",
+        ),
+      );
+    } else {
+      await cdp("Page.navigate", { url: origin + "/companies" });
+      await waitFor(() =>
+        evaluate(
+          "location.pathname === '/dashboard' && document.querySelector('h1')?.textContent === 'Company overview'",
+        ),
+      );
+    }
+    await evaluate("document.querySelector('.ns-desktop-toggle').click()");
+    await waitFor(() =>
+      evaluate(
+        "document.querySelector('.ns-shell').classList.contains('ns-collapsed')",
+      ),
+    );
+    await evaluate("document.querySelector('.ns-search input').focus()");
+    await waitFor(() =>
+      evaluate(
+        "document.querySelector('.ns-search nav')?.textContent.includes('Account security')",
+      ),
+    );
     await evaluate(
-      "Array.from(document.querySelectorAll('button')).find(button=>button.textContent==='Sign out').click()",
+      "Array.from(document.querySelectorAll('.ns-search nav a')).find(link=>link.textContent.includes('Account security')).click()",
+    );
+    await waitFor(() =>
+      evaluate(
+        "document.querySelector('h1')?.textContent === 'Account security'",
+      ),
+    );
+    await evaluate(
+      "Array.from(document.querySelectorAll('main a')).find(link=>link.textContent==='Back to NexSuite').click()",
+    );
+    await waitFor(() =>
+      evaluate(
+        "/^(Platform|Company) overview$/.test(document.querySelector('h1')?.textContent)",
+      ),
+    );
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 820,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    assert.ok(
+      await evaluate("document.documentElement.scrollWidth <= innerWidth"),
+    );
+    await screenshot("tablet-" + role.toLowerCase());
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    assert.ok(
+      await evaluate("document.documentElement.scrollWidth <= innerWidth"),
+    );
+    await evaluate("document.querySelector('.ns-mobile-toggle').click()");
+    await waitFor(() =>
+      evaluate(
+        "document.querySelector('.ns-shell').classList.contains('ns-drawer-open')",
+      ),
+    );
+    await screenshot("mobile-" + role.toLowerCase());
+    await evaluate(
+      "document.querySelector('.ns-mobile-toggle').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))",
+    );
+    await waitFor(() =>
+      evaluate(
+        "!document.querySelector('.ns-shell').classList.contains('ns-drawer-open')",
+      ),
+    );
+    await cdp("Emulation.setDeviceMetricsOverride", {
+      width: 1280,
+      height: 1000,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await evaluate(
+      "document.querySelector('summary').click(); Array.from(document.querySelectorAll('details button')).find(button=>button.textContent==='Sign out').click(); Array.from(document.querySelectorAll('dialog button')).find(button=>button.textContent==='Sign out').click()",
     );
     await waitFor(() =>
       evaluate("document.querySelector('h1')?.textContent === 'Sign in'"),
     );
     await screenshot("logout");
-    console.log("PASS Edge login, TOTP, authenticated landing and logout");
+    console.log(
+      "PASS Edge login, TOTP, authenticated landing and logout",
+      role,
+    );
   } finally {
     socket?.close();
     browser.kill();

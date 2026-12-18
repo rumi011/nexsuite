@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { CompanyController, CompanyRegistry } from "./core/company-registry";
 import { AuthController, IdentityService } from "./core/identity";
 import { loadAppConfig } from "./core/config";
 import {
@@ -36,8 +37,8 @@ class HealthController {
   }
 }
 @Module({
-  controllers: [HealthController, AuthController],
-  providers: [IdentityService],
+  controllers: [HealthController, AuthController, CompanyController],
+  providers: [IdentityService, CompanyRegistry],
 })
 class AppModule {}
 async function start() {

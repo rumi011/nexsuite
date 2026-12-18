@@ -55,8 +55,16 @@ With Docker Desktop running, open a private interactive PowerShell terminal at t
 corepack.cmd pnpm review:01b
 ```
 
-Open http://127.0.0.1:3110/login after the terminal prints the preview URL. The command creates an isolated PostgreSQL fixture, then displays generated credentials for Super Admin, Company Admin, and Company User in that terminal. For each account, add the displayed setup key to a TOTP authenticator and enter its current six-digit code when signing in. Use the company code shown for company accounts.
+Open http://127.0.0.1:3110/login after the terminal prints the preview URL. The command creates an isolated PostgreSQL fixture, then displays generated credentials for Super Admin, Company Admin, and Company User in that terminal. Create a fresh authenticator entry for each account using the printed label and setup key. Select time-based codes with six digits and a 30-second period. For Super Admin select Platform and enter the printed email. For Company Admin and Company User select Company and enter the printed company code and login. Copy the password value and enter the current code from the matching entry. Use a fresh code for a second sign-in.
 
 The Account security screen accepts the fixture's single-use reset and enrollment codes for 15 minutes. Confirm enrollment with a code from the newly displayed setup key and save the recovery codes privately. Reset and enrollment revoke existing sessions. Credentials are regenerated each run. Keep the terminal private and press Ctrl+C when finished to stop the preview and discard its test database.
 
+Restarting review regenerates the passwords and setup keys. Stop the previous run with Ctrl+C before retrying, and open the exact 127.0.0.1 URL printed by the new terminal. If sign-in fails, note the reason label from the private review terminal. Share only the label. The browser uses generic feedback, and the local diagnostic omits credentials and tokens.
+
 Company invitations and activation remain assigned to 01E. The fixture exercises authentication and session handling. Its provisioned accounts have no enabled business routes.
+
+### Company registry review
+
+Restart the disposable review command to apply migration 005 to a fresh fixture. After signing in as the fixture Super Admin, use Companies on the protected dashboard. Registration creates only a Pending onboarding company. Configure allows the pending record's base currency, timezone, display date format and fiscal-year start month to be updated. Requested verticals are onboarding selections and grant no entitlements.
+
+Branch storage is installed with forced row-level security. Branch operations require the later licensed capacity, branch scope and delegation controls. Tenant profile edits, activation, invitations, lifecycle transitions, and branding remain closed until their applicable controls are available.

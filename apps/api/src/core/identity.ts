@@ -105,6 +105,13 @@ export class IdentityService {
     );
     if (result.rows[0].attempts > limit) throw new UnauthorizedException();
   }
+  private loginDiagnostic(
+    reason: "credentials" | "inactive" | "factor" | "changed",
+  ) {
+    if (process.env.NEX_LOCAL_REVIEW_DIAGNOSTICS === "1")
+      console.info("01B sign-in rejected:", reason);
+  }
+
   async login(input: Login, source: string) {
     const { realm, company, login, password, code } = input;
     if (
@@ -149,6 +156,7 @@ export class IdentityService {
     );
     const result = await this.transaction(async (db) => {
       if (!valid || !user?.active) {
+        this.loginDiagnostic(valid ? "inactive" : "credentials");
         await this.event(
           db,
           user?.id ?? null,
@@ -162,7 +170,10 @@ export class IdentityService {
         "SELECT id FROM identity.credential WHERE id=$1 AND password_hash=$2 FOR UPDATE",
         [user.id, user.password_hash],
       );
-      if (!locked.rowCount) return null;
+      if (!locked.rowCount) {
+        this.loginDiagnostic("changed");
+        return null;
+      }
       const factor = (
         await db.query(
           `SELECT encrypted_secret,last_counter,extract(epoch FROM clock_timestamp()) AS seconds
@@ -189,6 +200,7 @@ export class IdentityService {
             )
           : null;
       if (counter === null && !recovery?.rowCount) {
+        this.loginDiagnostic("factor");
         await this.event(db, user.id, user.membership, "login", false);
         return null;
       }
@@ -537,9 +549,11 @@ export class AuthController {
     httpOnly: true,
     sameSite: "strict",
     secure: process.env.NEX_WEB_ORIGIN?.startsWith("https:") ?? false,
-    path: "/api/v1/auth",
+    path: "/",
   };
   private cookies(reply: Reply, value: { access: string; refresh: string }) {
+    reply.clearCookie("nex_access", { ...this.options, path: "/api/v1/auth" });
+    reply.clearCookie("nex_refresh", { ...this.options, path: "/api/v1/auth" });
     reply.cookie("nex_access", value.access, {
       ...this.options,
       maxAge: 900000,

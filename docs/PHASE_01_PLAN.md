@@ -7,7 +7,7 @@
 | --- | --- | --- | --- | --- |
 | **01A** | Platform & Tenant Model, Database Migrations | `3.46` (tenant model), `3.26` (base config), `D01` (`USD`, `Asia/Dhaka`, `DD-MM-YYYY`) | Phase 00 (`bb202e4`) | Clean migration, RLS/role isolation, `runTenantTransaction` fail-closed, `USD` config |
 | **01B** | Identity, Membership & MFA | `3.28`, `3.46` | 01A | Argon2id, MFA, session/refresh rotation, platform vs company realm separation |
-| **01C** | Company & Branch Configuration | `3.26`, `3.27` (foundation) | 01A, 01B | Company/branch CRUD, fiscal year, currency/timezone config, branch scope |
+| **01C** | Company & Branch Configuration | `3.26`, `3.27` (foundation) | 01A, 01B | Company Registry, Pending Onboarding, pending-company configuration and Branch Database Foundation |
 | **01D** | Module Catalog, Subscription Plans & Pricing | `3.47`, `D02`, `D04` | 01A | Module/feature/action catalog, dependency graph, immutable plan versions |
 | **01E** | License, Entitlements, Billing, Approvals & Quotas | `3.29`, `3.48`, `3.49`, `3.50`, `D02–D04`, `D09`, `D15` | 01C, 01D | Live `authority.facts()`, `namespace 1001` locks, maker-checker, atomic quotas |
 | **01F** | Delegated Roles & Audit Logging | `3.28`, `3.29` | 01B, 01E | Bounded delegation, explicit deny, last-admin protection, append-only audit |
@@ -22,3 +22,19 @@ The Product Owner approved deferring company invitation and activation to 01E. S
 ### 01B verification status
 
 The 01B local gate passed. The Product Owner UAT procedure is in the README and results are in [01B verification](../evidence/01B/verification.md). 01C requires explicit approval.
+
+### Approved 01C scope and deferrals
+
+The Product Owner accepted the Company Registry, Pending Onboarding, pending-company configuration and the Branch Database Foundation as the complete local 01C scope. The Admin UI baseline is retained. 01C does not issue tenant roles, entitlements or quota exceptions.
+
+| SRS criterion | 01C outcome | Assigned follow-up |
+| --- | --- | --- |
+| 3.26.1 Company setup | Pending-company base settings are configurable by Super Admin. The company profile self-service criterion remains deferred. | 01E supplies live license and entitlement decisions. 01F delivers delegated company profile editing, including display name and contact changes within authorized scope. Logo and document branding remain 01G under 3.53. |
+| 3.26.2 Branch | Tenant-keyed storage, unique code/name, same-company manager reference and forced RLS are installed. Branch operations remain deferred. | 01E delivers live branch entitlement, atomic active-branch quota enforcement, and capacity reservation or release. 01F delivers scoped branch access and authorized create, edit and deactivation, active-manager validation and reassignment safeguards. Creation requires both gates. |
+| 3.26.5 Branding and domain delegation | Outside the accepted 01C scope. | 01G retains domain and branding functionality with access dependencies from 01E and 01F. |
+| 3.28.1, 3.28.8 and 3.46.3 | Company invitations, seat reservation lifecycle and activation remain outside 01C. | 01E retains the prior Product Owner assignment. |
+| 3.46.2 Business selection | Requested business verticals are retained as pending onboarding selections. | 01E enforces licensed enablement and dependencies. |
+
+SRS 3.46.1 registry and pending onboarding passed for the accepted 01C scope. SRS 3.46.4, 3.46.6 and 3.46.7 have evidence for the 01C registry boundary only. The remaining platform duties and support access retain their existing checkpoint assignments.
+
+The local 01C verification gate passed and 01D is ready for separate Product Owner authorization. See [01C verification](../evidence/01C/verification.md).

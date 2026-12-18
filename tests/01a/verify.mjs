@@ -157,6 +157,15 @@ try {
             "utf8",
           ),
         );
+        await migrator.query(
+          await readFile(
+            new URL(
+              "../../infra/postgres/migrations/005_company_branch.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
         await migrator.query("RESET ROLE");
         const { verifyAuth } = await import("../01b/verify.mjs");
         await verifyAuth(
@@ -166,6 +175,7 @@ try {
           a.tenantId,
           passwords.tenant_runtime,
           b.tenantId,
+          passwords.platform_service,
         );
       }
     } finally {
@@ -368,7 +378,8 @@ try {
           { code: "42501" },
         );
         const companies = await platformPool.query(
-          "SELECT slug, base_currency FROM authority.company ORDER BY slug",
+          "SELECT slug, base_currency FROM authority.company WHERE id IN ($1, $2) ORDER BY slug",
+          [a.tenantId, b.tenantId],
         );
         assert.equal(companies.rows.length, 2);
         assert.equal(companies.rows[0].base_currency, "USD");

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import primitives from "../../apps/api/dist/core/auth-crypto.js";
 
@@ -18,6 +19,7 @@ export async function verifyAuth(
   tenant,
   runtimePassword,
   otherTenant,
+  platformPassword,
 ) {
   await pool.query("UPDATE authority.company SET status='ACTIVE' WHERE id=$1", [
     tenant,
@@ -121,6 +123,9 @@ export async function verifyAuth(
   );
   url.username = "identity_service";
   url.password = password;
+  const platformUrl = new URL(url);
+  platformUrl.username = "platform_service";
+  platformUrl.password = platformPassword;
   const review = process.argv.includes("--review");
   if (review && !process.stdout.isTTY)
     throw new Error("Run review from a private interactive terminal");
@@ -130,16 +135,29 @@ export async function verifyAuth(
       ? "http://127.0.0.1:" + reviewPort
       : "http://localhost:3000";
   const child = spawn(process.execPath, ["dist/main.js"], {
-    stdio: "ignore",
+    stdio: review ? ["ignore", "pipe", "ignore"] : "ignore",
     windowsHide: true,
     env: {
       ...process.env,
       API_PORT: String(port),
       NEX_IDENTITY_DATABASE_URL: url.href,
+      NEX_PLATFORM_DATABASE_URL: platformUrl.href,
       NEX_MFA_KEY: key.toString("hex"),
       NEX_WEB_ORIGIN: origin,
+      NEX_LOCAL_REVIEW_DIAGNOSTICS: review ? "1" : "0",
     },
   });
+  if (review && child.stdout) {
+    const lines = createInterface({ input: child.stdout });
+    lines.on("line", (line) => {
+      if (
+        /^01B sign-in rejected: (credentials|inactive|factor|changed)$/.test(
+          line,
+        )
+      )
+        console.info(line);
+    });
+  }
   const request = (
     path,
     { method = "GET", body, cookie = "", requestOrigin = origin } = {},
@@ -169,52 +187,87 @@ export async function verifyAuth(
     }
     assert.ok(ready, "API startup");
 
-    if (review) {
+    if (review || process.env.NEX_UAT_EDGE) {
       const preview = await startReview(port, reviewPort);
       try {
         const profiles = [
-          await provision(
-            "super-admin@local.invalid",
-            "platform",
+          [
             "SUPER_ADMIN",
-          ),
-          await provision("company-admin", "company", "ADMIN"),
-          await provision("company-user", "company", "USER"),
+            await provision(
+              "super-admin@local.invalid",
+              "platform",
+              "SUPER_ADMIN",
+            ),
+          ],
+          ["ADMIN", await provision("company-admin", "company", "ADMIN")],
+          ["USER", await provision("company-user", "company", "USER")],
         ];
-        console.log("Open " + preview.origin + "/login");
-        console.log(
-          "One-time review fixture. Keep this terminal private. Add each setup key to a TOTP authenticator.",
-        );
-        for (const { account, secret, enrollmentCode, resetCode } of profiles)
-          console.log({
-            ...account,
-            authenticatorSetupKey: primitives.base32(secret),
-            enrollmentCode,
-            resetCode,
+        if (review) {
+          console.log("Open " + preview.origin + "/login");
+          console.log(
+            "Create new TOTP entries for this run. Keep this terminal private.",
+          );
+          const fixtureLabel = randomBytes(3).toString("hex");
+          for (const [
+            role,
+            { account, secret, enrollmentCode, resetCode },
+          ] of profiles) {
+            process.stdout.write(
+              [
+                role,
+                "Account type: " +
+                  (account.realm === "platform" ? "Platform" : "Company"),
+                ...(account.company
+                  ? ["Company code: " + account.company]
+                  : []),
+                "Login: " + account.login,
+                "Password: " + account.password,
+                "Authenticator label: NexSuite " + fixtureLabel + " " + role,
+                "TOTP setup key: " + primitives.base32(secret),
+                "Enrollment code: " + enrollmentCode,
+                "Reset code: " + resetCode,
+              ].join("\n") + "\n",
+            );
+          }
+          await new Promise((resolve) => {
+            process.once("SIGINT", resolve);
+            process.once("SIGTERM", resolve);
           });
-        await new Promise((resolve) => {
-          process.once("SIGINT", resolve);
-          process.once("SIGTERM", resolve);
-        });
-      } finally {
-        preview.close();
-      }
-      return;
-    }
-    if (process.env.NEX_UAT_EDGE) {
-      const preview = await startReview(port, reviewPort);
-      try {
-        const { account, secret } = await provision(
-          "browser-user",
-          "company",
-          "USER",
+          return;
+        }
+        const before = Date.now();
+        const {
+          rows: [clock],
+        } = await pool.query(
+          "SELECT extract(epoch FROM clock_timestamp())*1000 AS ms",
         );
-        await verifyBrowser(
-          process.env.NEX_UAT_EDGE,
-          preview.origin,
-          account,
-          () => primitives.totp(secret, Math.floor(Date.now() / 30000)),
+        const skew = Math.abs(Number(clock.ms) - (before + Date.now()) / 2);
+        assert.ok(
+          skew < 3000,
+          "PostgreSQL and review host clocks differ by at least three seconds",
         );
+        console.log("PASS fixture PostgreSQL and review host clock agreement");
+        for (const [role, { account, secret }] of profiles) {
+          const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+          const keyBits = Array.from(primitives.base32(secret), (char) =>
+            alphabet.indexOf(char).toString(2).padStart(5, "0"),
+          ).join("");
+          const imported = Buffer.from(
+            keyBits.match(/.{8}/g).map((byte) => parseInt(byte, 2)),
+          );
+          assert.deepEqual(
+            imported,
+            secret,
+            "Displayed authenticator key round trip",
+          );
+          await verifyBrowser(
+            process.env.NEX_UAT_EDGE,
+            preview.origin,
+            account,
+            () => primitives.totp(imported, Math.floor(Date.now() / 30000)),
+            role,
+          );
+        }
       } finally {
         preview.close();
       }
@@ -372,6 +425,101 @@ export async function verifyAuth(
     assert.equal(platformSession.status, 200);
     assert.equal((await login(platformLogin)).status, 401);
     const platformCookie = cookie(platformSession);
+    const restrictedPlatform = runtimePool.createRolePool({
+      ...base,
+      user: "platform_service",
+      password: platformPassword,
+    });
+    try {
+      await assert.rejects(
+        restrictedPlatform.query("SELECT owner_email FROM authority.company"),
+        { code: "42501" },
+      );
+      await assert.rejects(
+        restrictedPlatform.query("SELECT * FROM public.branch"),
+        { code: "42501" },
+      );
+      await assert.rejects(
+        restrictedPlatform.query(
+          "UPDATE authority.company SET status='ACTIVE'",
+        ),
+        { code: "42501" },
+      );
+    } finally {
+      await restrictedPlatform.end();
+    }
+
+    const pending = {
+      code: "uat-company",
+      legal: "Synthetic Agency Ltd",
+      name: "Synthetic Agency",
+      owner: "Review Owner",
+      phone: "+8801700000000",
+      email: "owner@example.invalid",
+      address: "Test address",
+      country: "BD",
+      adminEmail: "admin@example.invalid",
+      verticals: ["TOUR"],
+      currency: "USD",
+      timezone: "Asia/Dhaka",
+      dateFormat: "DD-MM-YYYY",
+      fiscalMonth: 7,
+    };
+    assert.equal((await request("companies", { cookie: first })).status, 403);
+    assert.equal((await request("companies")).status, 403);
+    assert.equal(
+      (await post("companies", { ...pending, verticals: [] }, platformCookie))
+        .status,
+      400,
+    );
+    const registered = await post("companies", pending, platformCookie);
+    assert.equal(registered.status, 201);
+    const { id } = await registered.json();
+    assert.equal(
+      (await post("companies", pending, platformCookie)).status,
+      409,
+    );
+    assert.equal(
+      (
+        await post(
+          "companies",
+          {
+            id,
+            currency: "EUR",
+            timezone: "UTC",
+            dateFormat: "YYYY-MM-DD",
+            fiscalMonth: 2,
+          },
+          platformCookie,
+        )
+      ).status,
+      201,
+    );
+    assert.equal(
+      (await post("companies", { id: tenant, currency: "EUR" }, platformCookie))
+        .status,
+      403,
+    );
+    const listing = await (
+      await request("companies?q=synthetic&status=PENDING", {
+        cookie: platformCookie,
+      })
+    ).json();
+    assert.equal(listing.items.length, 1);
+    assert.equal(listing.items[0].currency, "EUR");
+    assert.equal(listing.items[0].state, "PENDING");
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT count(*)::integer AS total FROM authority.company_registry_audit WHERE company_id=$1",
+          [id],
+        )
+      ).rows[0].total,
+      2,
+    );
+    console.log(
+      "PASS company registry authorization, registration, duplicate denial, pending configuration and audit",
+    );
     assert.deepEqual(
       await (await request("context", { cookie: platformCookie })).json(),
       { realm: "platform", company: null, role: "SUPER_ADMIN" },
@@ -456,6 +604,10 @@ export async function verifyAuth(
     assert.deepEqual(
       await (await request("context", { cookie: adminCookie })).json(),
       { realm: "company", company: "alpha-travels", role: "ADMIN" },
+    );
+    assert.equal(
+      (await request("companies", { cookie: adminCookie })).status,
+      403,
     );
     const adminAccess = adminCookie.match(/nex_access=([A-Za-z0-9_-]+)/)[1];
     await pool.query(
