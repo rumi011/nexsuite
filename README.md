@@ -46,3 +46,17 @@ docker compose stop
 ```
 
 Source inventory and local verification evidence are under [evidence/00A](evidence/00A/).
+
+## Local authentication review
+
+With Docker Desktop running, open a private interactive PowerShell terminal at the repository root and run:
+
+```powershell
+corepack.cmd pnpm review:01b
+```
+
+Open http://127.0.0.1:3110/login after the terminal prints the preview URL. The command creates an isolated PostgreSQL fixture, then displays generated credentials for Super Admin, Company Admin, and Company User in that terminal. For each account, add the displayed setup key to a TOTP authenticator and enter its current six-digit code when signing in. Use the company code shown for company accounts.
+
+The Account security screen accepts the fixture's single-use reset and enrollment codes for 15 minutes. Confirm enrollment with a code from the newly displayed setup key and save the recovery codes privately. Reset and enrollment revoke existing sessions. Credentials are regenerated each run. Keep the terminal private and press Ctrl+C when finished to stop the preview and discard its test database.
+
+Company invitations and activation remain assigned to 01E. The fixture exercises authentication and session handling. Its provisioned accounts have no enabled business routes.

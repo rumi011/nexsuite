@@ -58,3 +58,41 @@ dd {
   margin: 0;
   font-weight: 600;
 }
+.auth {
+  max-width: 30rem;
+}
+.auth form,
+.auth label {
+  display: grid;
+  gap: 0.5rem;
+}
+.auth form {
+  gap: 1rem;
+}
+.auth input,
+.auth select,
+.auth button {
+  font: inherit;
+  padding: 0.65rem;
+  border: 1px solid #8095a9;
+  border-radius: 0.4rem;
+}
+.auth button {
+  background: #174d82;
+  color: white;
+  cursor: pointer;
+}
+.auth button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.auth :focus-visible {
+  outline: 3px solid #2274b7;
+  outline-offset: 2px;
+}
+.auth [role="alert"] {
+  color: #9e2121;
+}
+.auth-code {
+  overflow-wrap: anywhere;
+}

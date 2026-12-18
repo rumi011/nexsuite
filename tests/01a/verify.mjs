@@ -121,6 +121,94 @@ try {
     await admin.end();
   }
 
+  const authApi = process.argv.includes("--identity-api");
+  if (authApi || process.argv.includes("--identity-schema")) {
+    const migrator = createRolePool({
+      ...base,
+      user: "postgres",
+      password: bootstrap,
+      max: 1,
+    });
+    try {
+      const migration = await readFile(
+        new URL(
+          "../../infra/postgres/migrations/002_identity_foundation.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      await migrator.query("SET ROLE migration_role");
+      await migrator.query(migration);
+      if (authApi) {
+        const runtimeMigration = await readFile(
+          new URL(
+            "../../infra/postgres/migrations/003_identity_authentication.sql",
+            import.meta.url,
+          ),
+          "utf8",
+        );
+        await migrator.query(runtimeMigration);
+        await migrator.query(
+          await readFile(
+            new URL(
+              "../../infra/postgres/migrations/004_identity_recovery.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
+        await migrator.query("RESET ROLE");
+        const { verifyAuth } = await import("../01b/verify.mjs");
+        await verifyAuth(
+          migrator,
+          base,
+          passwords.identity_service,
+          a.tenantId,
+          passwords.tenant_runtime,
+          b.tenantId,
+        );
+      }
+    } finally {
+      await migrator.end();
+    }
+    const identityPool = createRolePool({
+      ...base,
+      user: "identity_service",
+      password: passwords.identity_service,
+    });
+    const tenantPool = createRolePool({
+      ...base,
+      user: "tenant_runtime",
+      password: passwords.tenant_runtime,
+    });
+    try {
+      await check(
+        "002 applies over populated 001 and restricts credential access",
+        async () => {
+          assert.equal(
+            (
+              await identityPool.query(
+                "SELECT count(*)::int AS count FROM authority.session_grant",
+              )
+            ).rows[0].count,
+            2,
+          );
+          await identityPool.query("SELECT id FROM identity.credential");
+          await assert.rejects(
+            tenantPool.query("SELECT id FROM identity.credential"),
+            { code: "42501" },
+          );
+          await assert.rejects(
+            identityPool.query("UPDATE identity.auth_event SET succeeded=true"),
+            { code: "42501" },
+          );
+        },
+      );
+    } finally {
+      await Promise.all([identityPool.end(), tenantPool.end()]);
+    }
+  }
+
   const runtimePool = createRolePool({
     ...base,
     user: "tenant_runtime",

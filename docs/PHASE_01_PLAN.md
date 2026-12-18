@@ -14,3 +14,11 @@
 | **01G** | Custom Domain & White Label | `3.53`, `D12`, `D13` | 01C, 01E | Host registry, DNS/TLS verification, branding isolation, reversion fallback |
 | **01H** | Support, Data Export & Operational Monitoring | `3.51`, `D11` | 01E, 01F | Scoped time-limited support session, authorized data export, usage alerts |
 | **01I** | Final Phase 01 Verification | All Phase 01 FRs, `UAT-01`, `UAT-11–14` | 01A–01H | Full two-tenant E2E, security/isolation, performance & traceability sign-off |
+
+### Approved company invitation sequencing
+
+The Product Owner approved deferring company invitation and activation to 01E. SRS 3.28.1 and 3.28.8 retain live entitlement validation and atomic licensed-seat reservations. 01B authenticates securely provisioned identities. This decision is final.
+
+### 01B verification status
+
+The 01B local gate passed. The Product Owner UAT procedure is in the README and results are in [01B verification](../evidence/01B/verification.md). 01C requires explicit approval.
