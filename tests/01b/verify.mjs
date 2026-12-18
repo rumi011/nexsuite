@@ -129,7 +129,17 @@ export async function verifyAuth(
   const review = process.argv.includes("--review");
   if (review && !process.stdout.isTTY)
     throw new Error("Run review from a private interactive terminal");
-  const reviewPort = review ? 3110 : await freePort();
+  const configuredPort = process.env.NEX_REVIEW_PORT;
+  const reviewPort =
+    configuredPort === undefined
+      ? review
+        ? 3110
+        : await freePort()
+      : Number(configuredPort);
+  if (!Number.isInteger(reviewPort) || reviewPort < 1024 || reviewPort > 65535)
+    throw new Error(
+      "NEX_REVIEW_PORT must be a loopback port from 1024 to 65535",
+    );
   const origin =
     review || process.env.NEX_UAT_EDGE
       ? "http://127.0.0.1:" + reviewPort

@@ -65,6 +65,15 @@ Company invitations and activation remain assigned to 01E. The fixture exercises
 
 ### Company registry review
 
+The review launcher keeps its web, API and database fixture together for the lifetime of the process. An existing launcher keeps serving the version it started. To leave an older fixture running on port 3110, start a separate preview from a private terminal.
+
+~~~powershell
+$env:NEX_REVIEW_PORT = "3111"
+corepack.cmd pnpm review:01b
+~~~
+
+Open http://127.0.0.1:3111/login. Use the fresh credentials and authenticator setup key for that fixture.
+
 Restart the disposable review command to apply migration 005 to a fresh fixture. After signing in as the fixture Super Admin, use Companies on the protected dashboard. Registration creates only a Pending onboarding company. Configure allows the pending record's base currency, timezone, display date format and fiscal-year start month to be updated. Requested verticals are onboarding selections and grant no entitlements.
 
 Branch storage is installed with forced row-level security. Branch operations require the later licensed capacity, branch scope and delegation controls. Tenant profile edits, activation, invitations, lifecycle transitions, and branding remain closed until their applicable controls are available.

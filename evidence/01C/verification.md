@@ -29,3 +29,7 @@ Restart the isolated review fixture with corepack.cmd pnpm review:01b. Open http
 An intermediate migration edit malformed the SQL. The corrected migration was applied from a fresh fixture and passed. The first combined browser run passed the registry workflow and failed the legacy assertion that the database contained exactly two companies. The assertion now checks its own two seeded rows. Format, lint, 01A and the Edge/API suite were rerun and exited 0.
 
 Screenshots: session-super_admin.png, company-registry-saved.png, company-onboarding.png and session-admin.png. Test screenshots contain synthetic names and no credentials.
+
+## Product Owner UAT closure
+
+The Product Owner approved the Company List and Company Registration screens and workflows on 18 December 2026. The approved scope and the 01E/01F deferrals in the phase plan remain binding. The 3110 discrepancy was traced to an older review web/API/fixture process tree. The launcher now supports a separate local port. Targeted lint and the Edge-enabled test:01b run on 3111 exited 0 and verified the protected dashboard, registry and company registration without resetting the older database. The previously verified mandatory regression results remain applicable.
