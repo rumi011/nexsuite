@@ -130,6 +130,7 @@ try {
         docker("stop", container);
         container = null;
       },
+      container,
     );
   else
     await verify(

@@ -19,6 +19,7 @@ jobs:
       - run: corepack pnpm test:00b
       - run: corepack pnpm test:00c
       - run: corepack pnpm test:00d
+      - run: corepack pnpm test:01a
       - run: corepack pnpm audit
       - if: always()
         run: docker compose stop

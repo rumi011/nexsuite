@@ -1,3 +1,4 @@
+import { ownedDockerRun } from "./docker-run.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -21,7 +22,7 @@ export interface PitrResult {
 }
 
 export async function runPitrDrill(): Promise<PitrResult> {
-  const id = randomUUID().slice(0, 8);
+  const id = randomUUID();
   const walVol = `nexsuite-pitr-wal-${id}`;
   const bakVol = `nexsuite-pitr-bak-${id}`;
   const primaryName = `nexsuite-pitr-src-${id}`;
@@ -52,17 +53,17 @@ export async function runPitrDrill(): Promise<PitrResult> {
     searchMasterKey: randomBytes(32),
   };
 
-  let primaryStarted = false;
-  let recoveryStarted = false;
+  const owned = ownedDockerRun(id, docker);
 
   try {
-    docker("volume", "create", walVol);
-    docker("volume", "create", bakVol);
+    owned.volume(walVol);
+    owned.volume(bakVol);
 
     docker(
       "run",
       "-d",
-      "--rm",
+      "--label",
+      owned.label,
       "--name",
       primaryName,
       "--memory",
@@ -85,7 +86,6 @@ export async function runPitrDrill(): Promise<PitrResult> {
       "-c",
       "max_wal_senders=3",
     );
-    primaryStarted = true;
 
     const primaryPort = Number(
       docker("port", primaryName, "5432/tcp").split(":").at(-1),
@@ -284,7 +284,7 @@ export async function runPitrDrill(): Promise<PitrResult> {
       // Start isolated recovery container and measure RTO
       const rtoStart = performance.now();
       const recoveryScript = [
-        "rm -rf /var/lib/postgresql/data/*",
+        'test -z "$(ls -A /var/lib/postgresql/data)"',
         "cp -a /backup/base/. /var/lib/postgresql/data/",
         "chmod 700 /var/lib/postgresql/data",
         "chown -R postgres:postgres /var/lib/postgresql/data",
@@ -297,7 +297,8 @@ export async function runPitrDrill(): Promise<PitrResult> {
       docker(
         "run",
         "-d",
-        "--rm",
+        "--label",
+        owned.label,
         "--name",
         recoveryName,
         "--memory",
@@ -315,7 +316,6 @@ export async function runPitrDrill(): Promise<PitrResult> {
         "-ec",
         recoveryScript,
       );
-      recoveryStarted = true;
 
       const recPort = Number(
         docker("port", recoveryName, "5432/tcp").split(":").at(-1),
@@ -424,18 +424,6 @@ export async function runPitrDrill(): Promise<PitrResult> {
       await primary.end();
     }
   } finally {
-    if (recoveryStarted) {
-      try {
-        docker("stop", recoveryName);
-      } catch {}
-    }
-    if (primaryStarted) {
-      try {
-        docker("stop", primaryName);
-      } catch {}
-    }
-    try {
-      docker("volume", "rm", "-f", walVol, bakVol);
-    } catch {}
+    owned.cleanup();
   }
 }

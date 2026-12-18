@@ -55,7 +55,7 @@ BEGIN
  RETURN a.version;
 END $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA authority FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION current_tenant(),facts(text,uuid),compiled(uuid),lock_write() TO tenant_runtime;
+GRANT EXECUTE ON FUNCTION current_tenant(),facts(text,uuid),compiled(uuid),lock_write(),read_authority(text,uuid,text,uuid,boolean) TO tenant_runtime;
 GRANT EXECUTE ON FUNCTION propose(text,uuid,uuid,int,text,jsonb),approve(text,uuid) TO platform_service;
 GRANT SELECT ON change_audit,change_outbox TO platform_service;
 

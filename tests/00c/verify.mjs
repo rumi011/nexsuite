@@ -1,3 +1,4 @@
+import os from "node:os";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -17,6 +18,7 @@ export async function verifyLicense(
   b,
   { maker, checker },
   stopDatabase,
+  databaseContainer,
 ) {
   const pass = randomBytes(32).toString("hex");
   const docker = (...args) =>
@@ -50,7 +52,40 @@ export async function verifyLicense(
     retryStrategy: () => 100,
   });
   redis.on("error", () => {});
-  const db = pocClient(config("tenant_runtime"));
+  // Observe the pg error before the Prisma adapter translates it. No SQL,
+  // connection strings, error messages or query parameters enter the log.
+  class AuthorityPool extends Pool {
+    async query(...args) {
+      try {
+        return await super.query(...args);
+      } catch (error) {
+        const message = String(error.message);
+        let category = "unclassified";
+        if (/timeout exceeded when trying to connect/i.test(message)) {
+          category = "pool-wait-timeout";
+        } else if (/timeout expired|connection timeout/i.test(message)) {
+          category = "connection-timeout";
+        } else if (
+          /^[A-Z0-9]{5}$|^(ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE)$/.test(
+            error.code ?? "",
+          )
+        ) {
+          category = error.code;
+        }
+        console.error(
+          "pg authority query failure",
+          JSON.stringify({
+            category,
+            connections: this.totalCount,
+            idle: this.idleCount,
+            waiting: this.waitingCount,
+          }),
+        );
+        throw error;
+      }
+    }
+  }
+  const db = pocClient(config("tenant_runtime"), 4, AuthorityPool);
   const platform = new Pool(config("platform_service"));
   platform.on("error", () => {});
   const guard = accessGuard(db, redis, randomBytes(32));
@@ -155,6 +190,7 @@ export async function verifyLicense(
     }
     throw new Error("Missing lock waiter");
   };
+  let warmP95;
   try {
     for (let i = 0; redis.status !== "ready" && i < 80; i++) await delay(50);
     assert.equal(await redis.ping(), "PONG");
@@ -235,6 +271,14 @@ export async function verifyLicense(
       async () => {
         const initial = await read(a);
         assert.equal(initial.source, "database");
+        await tenantTransaction(db, b, async (tx) => {
+          const [scoped] =
+            await tx.$queryRaw`SELECT f->>'tenant' AS tenant FROM authority.read_authority(${a.session},${a.tenant}::uuid,'travel.booking.read',${a.record}::uuid,false)`;
+          assert.equal(scoped.tenant, a.tenant);
+          const [restored] =
+            await tx.$queryRaw`SELECT authority.current_tenant() AS tenant`;
+          assert.equal(restored.tenant, b.tenant);
+        });
         assert.equal((await read(a)).source, "cache");
         await deny(read({ ...a, tenant: b.tenant }), "ACTION_FORBIDDEN");
         await deny(read(a, "unknown.action"), "ACTION_FORBIDDEN");
@@ -353,6 +397,9 @@ export async function verifyLicense(
         const sample = await read(a);
         for (const cold of [true, false]) {
           const times = [];
+          const cpu = os.cpus().map((c) => c.times);
+          const processCpu = process.cpuUsage();
+          const wall = performance.now();
           for (let i = 0; i < 60; i++) {
             if (cold) await redis.del(sample.key);
             const start = performance.now();
@@ -360,11 +407,35 @@ export async function verifyLicense(
             times.push(performance.now() - start);
             assert.equal(decision.source, cold ? "database" : "cache");
           }
+          const elapsed = performance.now() - wall;
+          const cpuDelta = os
+            .cpus()
+            .map((c, i) =>
+              Object.fromEntries(
+                Object.entries(c.times).map(([k, v]) => [k, v - cpu[i][k]]),
+              ),
+            );
+          const idle = cpuDelta.reduce((s, c) => s + c.idle, 0),
+            total = cpuDelta.reduce(
+              (s, c) => s + Object.values(c).reduce((x, y) => x + y, 0),
+              0,
+            );
+          const usage = process.cpuUsage(processCpu);
           times.sort((x, y) => x - y);
+          if (!cold) warmP95 = times[56];
           console.log(
             JSON.stringify({
               cache: cold ? "cold" : "warm",
               samples: times.length,
+              throughputPerSecond: +(60000 / elapsed).toFixed(1),
+              hitRatio: cold ? 0 : 1,
+              hostCpuPercent: +(100 * (1 - idle / total)).toFixed(1),
+              processCpuPercent: +(
+                (usage.user + usage.system) /
+                (10 * elapsed)
+              ).toFixed(1),
+              freeMiB: Math.round(os.freemem() / 1048576),
+              rssMiB: Math.round(process.memoryUsage().rss / 1048576),
               p50ms: +times[29].toFixed(2),
               p95ms: +times[56].toFixed(2),
               p99ms: +times[59].toFixed(2),
@@ -373,6 +444,73 @@ export async function verifyLicense(
         }
       },
     );
+    if (process.env.NEX_PROFILE_GUARD === "1") {
+      const pool = new Pool({ ...config("tenant_runtime"), max: 4 });
+      const samples = {
+        acquire: [],
+        roundtrip: [],
+        redis: [],
+        transaction: [],
+        dbExecution: [],
+      };
+      try {
+        for (let i = 0; i < 20; i++) {
+          let start = performance.now();
+          const c = await pool.connect();
+          samples.acquire.push(performance.now() - start);
+          try {
+            start = performance.now();
+            await c.query("SELECT 1");
+            samples.roundtrip.push(performance.now() - start);
+            await c.query("BEGIN");
+            await c.query(
+              "SELECT set_config('nex.tenant',$1,true),set_config('nex.session',$2,true)",
+              [a.tenant, a.session],
+            );
+            const plan = await c.query(
+              "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) SELECT authority.facts($1,$2)",
+              ["travel.booking.read", a.record],
+            );
+            samples.dbExecution.push(
+              plan.rows[0]["QUERY PLAN"][0]["Execution Time"],
+            );
+            await c.query("ROLLBACK");
+          } finally {
+            c.release();
+          }
+          start = performance.now();
+          await redis.ping();
+          samples.redis.push(performance.now() - start);
+          start = performance.now();
+          await tenantTransaction(db, a, (tx) => tx.$queryRaw`SELECT 1`);
+          samples.transaction.push(performance.now() - start);
+        }
+        console.log(
+          "PROFILE p95ms",
+          JSON.stringify(
+            Object.fromEntries(
+              Object.entries(samples).map(([k, v]) => [
+                k,
+                +v.sort((x, y) => x - y)[18].toFixed(2),
+              ]),
+            ),
+          ),
+        );
+        console.log(
+          "PROFILE resources",
+          docker(
+            "stats",
+            "--no-stream",
+            "--format",
+            "{{.Name}} {{.CPUPerc}} {{.MemUsage}}",
+            container,
+            databaseContainer,
+          ),
+        );
+      } finally {
+        await pool.end();
+      }
+    }
     await check(
       "Future trial, renewal, snapshot downgrade, live expiry during posting, grace and owner history",
       async () => {
@@ -495,6 +633,7 @@ export async function verifyLicense(
         await deny(write(a), "AUTHORITY_UNAVAILABLE");
       },
     );
+    assert.ok(warmP95 <= 50, "D14 warm guard p95 exceeded 50 ms: " + warmP95);
   } finally {
     redis.disconnect();
     await Promise.all([db.$disconnect(), platform.end()]);

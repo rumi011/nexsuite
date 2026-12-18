@@ -77,13 +77,22 @@ async function facts(tx: Tx, t: Target, compile: boolean) {
 function checkGrant(grants: string[] | undefined, target: Target) {
   if (!grants?.includes(target.action)) throw new Denied("ACTION_FORBIDDEN");
 }
-async function authority<T>(work: () => Promise<T>) {
+async function authority<T>(stage: string, work: () => Promise<T>) {
   try {
     return await work();
   } catch (error) {
     if (error instanceof Denied) throw error;
     if (error instanceof Error && error.message === "Invalid tenant membership")
       throw new Denied("ACTION_FORBIDDEN");
+    console.error(
+      "PostgreSQL authority failure",
+      stage,
+      error instanceof Error &&
+        "code" in error &&
+        /^P[0-9]{4}$/.test(String(error.code))
+        ? error.code
+        : "unclassified",
+    );
     throw new Denied("AUTHORITY_UNAVAILABLE", 503);
   }
 }
@@ -108,9 +117,21 @@ export function accessGuard(db: PrismaClient, redis: Redis, key: Buffer) {
       .update(k + "\n" + data)
       .digest("hex");
   }
+  async function readAuthority(
+    ctx: MembershipContext,
+    t: Target,
+    compile: boolean,
+  ) {
+    const [row] = await db.$queryRaw<
+      { f: Facts | null; grants: string[] | null }[]
+    >`SELECT f,grants FROM authority.read_authority(${ctx.session},${ctx.tenant}::uuid,${t.action},${t.record}::uuid,${compile})`;
+    const f = row?.f ?? null;
+    eligibility(f, t);
+    return { f, grants: row?.grants ?? [] };
+  }
   async function read(ctx: MembershipContext, t: Target) {
-    let { f } = await authority(() =>
-      tenantTransaction(db, ctx, (tx) => facts(tx, t, false)),
+    let { f } = await authority("live-facts", () =>
+      readAuthority(ctx, t, false),
     );
     let k = cacheKey(f);
     try {
@@ -134,8 +155,8 @@ export function accessGuard(db: PrismaClient, redis: Redis, key: Buffer) {
     } catch (error) {
       if (error instanceof Denied) throw error;
     }
-    const fresh = await authority(() =>
-      tenantTransaction(db, ctx, (tx) => facts(tx, t, true)),
+    const fresh = await authority("grant-rebuild", () =>
+      readAuthority(ctx, t, true),
     );
     f = fresh.f;
     k = cacheKey(f);
@@ -153,7 +174,7 @@ export function accessGuard(db: PrismaClient, redis: Redis, key: Buffer) {
     t: Target,
     mutate: (tx: Tx, f: Facts) => Promise<T>,
   ) {
-    return authority(() =>
+    return authority("write", () =>
       tenantTransaction(db, ctx, async (tx) => {
         await tx.$executeRaw`SET LOCAL lock_timeout='2s'`;
         await tx.$executeRaw`SELECT authority.lock_write()`;

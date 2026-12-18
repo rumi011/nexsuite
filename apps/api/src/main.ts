@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { loadAppConfig } from "./core/config";
 import {
   Controller,
   Get,
@@ -36,6 +37,7 @@ class HealthController {
 @Module({ controllers: [HealthController] })
 class AppModule {}
 async function start() {
+  loadAppConfig();
   const app = await NestFactory.create(AppModule);
   await app.listen(Number(process.env.API_PORT ?? 4000), "127.0.0.1");
 }

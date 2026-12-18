@@ -61,9 +61,12 @@ CREATE FUNCTION license_state(at_time timestamptz,closing timestamptz,suspending
  WHEN at_time>=host_end THEN 'EXPIRED'
  WHEN term_end IS NULL OR at_time<term_end THEN CASE WHEN trial THEN 'TRIAL' ELSE 'ACTIVE' END
  WHEN NOT cancelled AND at_time<grace THEN 'GRACE' ELSE 'EXPIRED' END $$;
+-- Both current-term and next-transition lookups use this ordered tenant index.
+CREATE INDEX term_tenant_starts ON term(tenant,starts);
 CREATE FUNCTION facts(action_code text,record_id uuid) RETURNS jsonb
-LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,authority AS $$
- WITH instant AS MATERIALIZED (SELECT clock_timestamp() AS n)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,authority AS $$
+BEGIN
+ RETURN (WITH instant AS MATERIALIZED (SELECT clock_timestamp() AS n)
  SELECT jsonb_build_object('tenant',a.tenant,'actor',m.actor,'active',m.active,'owner',m.owner_access,
  'state',license_state(n,a.closed,a.suspended,t.starts,t.ends,t.grace_end,t.cancel_at_end AND c.cancel_no_grace,t.trial,
  CASE WHEN c.hosting_required THEN c.hosting_end END,f.starts IS NOT NULL),
@@ -75,7 +78,7 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,authority AS $
  CASE WHEN c.hosting_required AND c.hosting_end>n THEN c.hosting_end END,
  CASE WHEN a.closed>n THEN a.closed END,CASE WHEN a.suspended>n THEN a.suspended END,
  CASE WHEN e.starts>n THEN e.starts END,CASE WHEN e.ends>n THEN e.ends END))*1000))
- FROM instant JOIN access_control a ON a.tenant=current_tenant()
+ FROM instant JOIN access_control a ON a.tenant=(SELECT current_tenant())
  JOIN member_policy m ON m.tenant=a.tenant AND m.session_digest=sha256(convert_to(current_setting('nex.session',true),'UTF8'))
  JOIN session_grant g ON g.digest=m.session_digest AND g.active AND n<g.expires_at
  LEFT JOIN LATERAL(SELECT * FROM term WHERE tenant=a.tenant AND starts<=n ORDER BY starts DESC LIMIT 1)t ON true
@@ -85,7 +88,8 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,authority AS $
  LEFT JOIN record_scope r ON r.tenant=a.tenant AND r.id=record_id
  LEFT JOIN action_catalog k ON k.action=action_code
  LEFT JOIN exception_grant e ON (e.tenant,e.actor,e.record,e.action)=(a.tenant,m.actor,record_id,action_code)
- $$;
+);
+END $$;
 CREATE FUNCTION compiled(snapshot_key uuid) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,authority AS $$
  SELECT coalesce(jsonb_agg(k.action ORDER BY k.action),'[]'::jsonb)
  FROM member_policy m JOIN snapshot s ON s.tenant=m.tenant AND s.id=snapshot_key
@@ -98,3 +102,21 @@ CREATE FUNCTION compiled(snapshot_key uuid) RETURNS jsonb LANGUAGE sql STABLE SE
 CREATE FUNCTION lock_write() RETURNS void LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,authority AS $$
  SELECT pg_advisory_xact_lock_shared(1001,lock_key) FROM access_control WHERE tenant=current_tenant()
  $$;
+
+-- Read-only guard entry point. Both settings are restored at function exit.
+CREATE FUNCTION read_authority(session_token text, company_id uuid, action_code text, record_id uuid, compile_grants boolean)
+RETURNS TABLE(f jsonb, grants jsonb)
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET lock_timeout='2s'
+SET search_path=pg_catalog,authority AS $$
+DECLARE previous_session text := current_setting('nex.session',true);
+        previous_tenant text := current_setting('nex.tenant',true);
+BEGIN
+ PERFORM set_config('nex.session',session_token,true),set_config('nex.tenant',company_id::text,true);
+ -- Serialize compilation with versioned policy changes, then read fresh facts.
+ -- Redis I/O takes place after this implicit transaction has ended.
+ IF compile_grants THEN PERFORM authority.lock_write(); END IF;
+ RETURN QUERY WITH live AS MATERIALIZED (SELECT authority.facts(action_code,record_id) AS value)
+ SELECT value, CASE WHEN compile_grants AND value IS NOT NULL
+                    THEN authority.compiled((value->>'snapshot')::uuid) END FROM live;
+ PERFORM set_config('nex.session',coalesce(previous_session,''),true),set_config('nex.tenant',coalesce(previous_tenant,''),true);
+END $$;

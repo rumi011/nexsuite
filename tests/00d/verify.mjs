@@ -1,3 +1,5 @@
+import { ownedDockerRun } from "./docker-run.ts";
+import { Queue } from "bullmq";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -34,7 +36,7 @@ const roles = [
   "outbox_dispatcher",
 ];
 const passwords = Object.fromEntries(roles.map((r) => [r, secret()]));
-const id = randomUUID().slice(0, 8);
+const id = randomUUID();
 const pgName = `nexsuite-00d-pg-${id}`;
 const cacheName = `nexsuite-00d-cache-${id}`;
 const queueName = `nexsuite-00d-queue-${id}`;
@@ -52,17 +54,16 @@ const check = async (label, fn) => {
   console.log("PASS", label);
 };
 
-let pgUp = false;
-let cacheUp = false;
-let queueUp = false;
+const owned = ownedDockerRun(id, (...args) => docker({}, ...args));
 
 try {
-  docker({}, "volume", "create", queueVol);
+  owned.volume(queueVol);
   docker(
     { POSTGRES_PASSWORD: bootstrap },
     "run",
     "-d",
-    "--rm",
+    "--label",
+    owned.label,
     "--name",
     pgName,
     "--memory",
@@ -75,13 +76,13 @@ try {
     "127.0.0.1::5432",
     "postgres:17.9-alpine",
   );
-  pgUp = true;
 
   docker(
     { REDISCLI_AUTH: cachePass },
     "run",
     "-d",
-    "--rm",
+    "--label",
+    owned.label,
     "--name",
     cacheName,
     "--memory",
@@ -95,14 +96,14 @@ try {
     "-ec",
     'umask 077; printf "requirepass %s\\n" "$REDISCLI_AUTH" >/tmp/redis.conf; chown redis:redis /tmp/redis.conf; exec docker-entrypoint.sh redis-server /tmp/redis.conf --maxmemory 32mb --maxmemory-policy allkeys-lru --appendonly no --save ""',
   );
-  cacheUp = true;
 
   const startQueueContainer = () => {
-    docker(
+    return docker(
       { REDISCLI_AUTH: queuePass },
       "run",
       "-d",
-      "--rm",
+      "--label",
+      owned.label,
       "--name",
       queueName,
       "--memory",
@@ -118,9 +119,8 @@ try {
       "-ec",
       'umask 077; printf "requirepass %s\\n" "$REDISCLI_AUTH" >/tmp/redis.conf; chown redis:redis /tmp/redis.conf; exec docker-entrypoint.sh redis-server /tmp/redis.conf --maxmemory 64mb --maxmemory-policy noeviction --appendonly yes --save ""',
     );
-    queueUp = true;
   };
-  startQueueContainer();
+  const firstQueue = startQueueContainer();
 
   const pgPort = Number(
     docker({}, "port", pgName, "5432/tcp").split(":").at(-1),
@@ -289,6 +289,7 @@ try {
     maxRetriesPerRequest: null,
   });
 
+  let relay, worker;
   const sseServer = new TenantSseServer(runtimePool, 5);
   const ssePort = await sseServer.listen();
 
@@ -342,8 +343,8 @@ try {
     const sideEffects = new Map();
     const deniedEvents = [];
 
-    const relay = new OutboxRelay(dispatcherPool, queueRedis);
-    const worker = createTenantWorker(workerPool, queueRedis, {
+    relay = new OutboxRelay(dispatcherPool, queueRedis);
+    worker = createTenantWorker(workerPool, queueRedis, {
       onSideEffect: (job) => {
         sideEffects.set(job.eventId, (sideEffects.get(job.eventId) ?? 0) + 1);
       },
@@ -405,11 +406,26 @@ try {
 
         // Simulate queue container restart
         await worker.close();
+        assert.equal(
+          (await relay.pollOnce((eid) => metaMap.get(eid))).claimed,
+          1,
+        );
+        async function assertWaiting(connection) {
+          const queue = new Queue("nexsuite-outbox", { connection });
+          try {
+            assert.equal(await queue.getJobState(ev2), "waiting");
+          } finally {
+            await queue.close();
+          }
+        }
+        await assertWaiting(queueRedis);
         await relay.close();
+        worker = undefined;
+        relay = undefined;
         queueRedis.disconnect();
-        docker({}, "stop", queueName);
-        queueUp = false;
-        startQueueContainer();
+        owned.removeContainer(firstQueue);
+        const replacement = startQueueContainer();
+        assert.notEqual(replacement, firstQueue);
 
         const restartedQueueRedis = new Redis({
           host: "127.0.0.1",
@@ -438,7 +454,7 @@ try {
         );
         await admin2.end();
 
-        const relay2 = new OutboxRelay(dispatcherPool, restartedQueueRedis);
+        await assertWaiting(restartedQueueRedis);
         const worker2 = createTenantWorker(workerPool, restartedQueueRedis, {
           onSideEffect: (job) => {
             sideEffects.set(
@@ -454,7 +470,7 @@ try {
         });
 
         try {
-          await relay2.pollOnce((eid) => metaMap.get(eid));
+          // Consume the surviving job without republishing it from PostgreSQL.
           for (let i = 0; i < 80 && deniedEvents.length === 0; i++) {
             await delay(50);
           }
@@ -463,7 +479,7 @@ try {
           assert.equal(deniedEvents[0]?.code, "LICENSE_SUSPENDED");
         } finally {
           await worker2.close();
-          await relay2.close();
+
           restartedQueueRedis.disconnect();
         }
       },
@@ -775,6 +791,8 @@ try {
       },
     );
   } finally {
+    await worker?.close();
+    await relay?.close();
     await sseServer.close();
     cacheRedis.disconnect();
     queueRedis.disconnect();
@@ -785,22 +803,5 @@ try {
     ]);
   }
 } finally {
-  if (pgUp) {
-    try {
-      docker({}, "stop", pgName);
-    } catch {}
-  }
-  if (cacheUp) {
-    try {
-      docker({}, "stop", cacheName);
-    } catch {}
-  }
-  if (queueUp) {
-    try {
-      docker({}, "stop", queueName);
-    } catch {}
-  }
-  try {
-    docker({}, "volume", "rm", "-f", queueVol);
-  } catch {}
+  owned.cleanup();
 }
