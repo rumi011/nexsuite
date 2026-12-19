@@ -181,6 +181,7 @@ try {
           "009_emergency_license_review",
           "010_action_authority",
           "011_license_outbox_delivery",
+          "012_password_login_policy",
         ]) {
           await migrator.query(
             await readFile(

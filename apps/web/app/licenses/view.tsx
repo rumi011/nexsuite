@@ -18,7 +18,7 @@ type Plan = {
   trial_days: number;
   status: string;
 };
-type Operation = "TRIAL" | "SUSPEND" | "LIFT" | "EMERGENCY";
+type Operation = "TRIAL" | "SUSPEND" | "LIFT";
 type Overview = {
   facts: {
     reference: string | null;
@@ -48,7 +48,6 @@ const operations: Record<Operation, string> = {
   TRIAL: "Issue trial",
   SUSPEND: "Suspend access",
   LIFT: "Lift suspension",
-  EMERGENCY: "Emergency suspension",
 };
 const base = "/api/v1/auth/";
 
@@ -162,13 +161,11 @@ export function LicenseView() {
         );
       }
       setNotice(
-        action === "EMERGENCY"
-          ? "Access suspended. Independent review is due within 24 hours."
-          : action === "REVIEW_EMERGENCY"
-            ? "Review recorded. Suspension remains in effect."
-            : action === "APPROVE"
-              ? "Change approved."
-              : "Request submitted for independent approval.",
+        action === "REVIEW_EMERGENCY"
+          ? "Review recorded. Suspension remains in effect."
+          : action === "APPROVE"
+            ? "Change approved."
+            : "Request submitted for independent approval.",
       );
     } catch (failure) {
       setError(
@@ -293,22 +290,8 @@ export function LicenseView() {
             <Field label="Reason">
               <textarea name="reason" required maxLength={500} />
             </Field>
-            {operation === "EMERGENCY" && (
-              <Field label="Fresh authenticator code">
-                <input
-                  name="code"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  required
-                />
-              </Field>
-            )}
-            <Button disabled={saving}>
-              {operation === "EMERGENCY"
-                ? "Suspend immediately"
-                : "Request approval"}
-            </Button>
+
+            <Button disabled={saving}>Request approval</Button>
           </form>
         </section>
       )}

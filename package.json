@@ -18,6 +18,7 @@
     "test:00d": "corepack pnpm --filter @nexsuite/resilience-poc integration",
     "test:01a": "corepack pnpm --filter @nexsuite/api exec node ../../tests/01a/verify.mjs",
     "test:01b": "corepack pnpm --filter @nexsuite/api --filter @nexsuite/worker build && corepack pnpm --filter @nexsuite/api exec node ../../tests/01a/verify.mjs --identity-api",
+    "review:uat": "corepack pnpm build && node scripts/local/uat.mjs",
     "review:01b": "corepack pnpm build && corepack pnpm --filter @nexsuite/api exec node ../../tests/01a/verify.mjs --identity-api --review"
   },
   "devDependencies": {

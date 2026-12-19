@@ -51,3 +51,7 @@ The first full `test:01b` run detected an SSE disconnect bug in the local review
 The final browser run verified login and logout for all three roles, the Super Admin license form, and the emergency MFA field. API and database tests verified TOTP replay rejection, the exact 24-hour review interval, self-review rejection, no implicit lift, refusal to lift with no current term, explicit grant denial and removal of the related navigation capability. The worker test used committed events, an actual BullMQ worker under restricted database roles, two company sessions and a revoked SSE session. It verified that another company's version was not delivered and the dispatcher could not read raw outbox rows or acknowledge delivery.
 
 Browser capture: `.local/01b-browser/emergency-license-review.png`. Hosted CI and production-scale SSE capacity were not verified.
+
+### Later Product Owner login amendment
+
+This evidence describes the policy at the time of the checkpoint. Ordinary MFA is now suspended. See the [password-only login verification and policy change](../login-policy/verification.md). D09 emergency suspension initiation is disabled pending approved replacement step-up; existing independent review remains available.

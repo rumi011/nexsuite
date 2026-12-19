@@ -110,6 +110,7 @@ export async function verifyAuth(
         realm,
         company: realm === "company" ? "alpha-travels" : "",
         login: label,
+        email: realm === "company" ? label + "@local.invalid" : label,
         password,
       },
       secret,
@@ -254,7 +255,7 @@ export async function verifyAuth(
       },
     );
     let ready = false;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 120; i++) {
       try {
         ready = (await fetch("http://127.0.0.1:" + port + "/api/v1/health")).ok;
       } catch {}
@@ -360,15 +361,28 @@ export async function verifyAuth(
     const data = {
       realm: "company",
       company: "alpha-travels",
-      login: "local-user",
+      login: "local@example.invalid",
       password: pass,
       code: primitives.totp(secret, Math.floor(Date.now() / 30000)),
     };
     const login = (body = data, requestOrigin = origin) =>
-      request("login", { method: "POST", body, requestOrigin });
+      request("login", {
+        method: "POST",
+        body: {
+          email: body.login.includes("@")
+            ? body.login
+            : body.login + "@local.invalid",
+          password: body.password,
+          membership: body.membership,
+        },
+        requestOrigin,
+      });
     assert.equal((await login(data, "http://untrusted.invalid")).status, 401);
-    assert.equal((await login({ ...data, code: "invalid" })).status, 401);
-    assert.equal((await login({ ...data, company: "beta-tours" })).status, 401);
+    assert.equal((await login({ ...data, password: "invalid" })).status, 401);
+    assert.equal(
+      (await login({ ...data, membership: randomUUID() })).status,
+      401,
+    );
     const response = await login();
     assert.equal(response.status, 200);
     assert.ok(
@@ -377,7 +391,7 @@ export async function verifyAuth(
         .every((value) => /HttpOnly; SameSite=Strict/i.test(value)),
     );
     const first = cookie(response);
-    assert.equal((await login()).status, 401);
+
     const context = await request("context", { cookie: first });
     assert.deepEqual(await context.json(), {
       realm: "company",
@@ -454,7 +468,7 @@ export async function verifyAuth(
     );
     assert.equal((await request("context", { cookie: second })).status, 401);
     console.log(
-      "PASS real NestJS login, MFA replay rejection, company selection, CSRF, scoped cookies and refresh-family revocation",
+      "PASS real NestJS password-only login, unauthorized membership denial, CSRF, scoped cookies and refresh-family revocation",
     );
 
     const platform = (
@@ -514,7 +528,7 @@ export async function verifyAuth(
     };
     const platformSession = await login(platformLogin);
     assert.equal(platformSession.status, 200);
-    assert.equal((await login(platformLogin)).status, 401);
+
     const platformCookie = cookie(platformSession);
 
     const catalog = async (operation, data, as = platformCookie) =>
@@ -792,72 +806,8 @@ export async function verifyAuth(
       version: 3,
       id: randomUUID(),
     };
-    assert.equal((await license(emergency)).status, 401);
-    const { step } = (
-      await pool.query(
-        "SELECT floor(extract(epoch FROM clock_timestamp())/30)::int AS step",
-      )
-    ).rows[0];
-    const emergencyCode = primitives.totp(factorSecret, step + 1);
-    assert.equal(
-      (await license({ ...emergency, code: emergencyCode })).status,
-      201,
-    );
-    assert.equal(
-      (await license({ ...emergency, code: emergencyCode })).status,
-      401,
-    );
-    assert.equal((await facts()).facts.state, "SUSPENDED");
-    const emergencyReview = {
-      ...approveTrial,
-      id: emergency.id,
-      operation: "REVIEW_EMERGENCY",
-      confirmed: false,
-    };
-    const deadline = (
-      await pool.query(
-        "SELECT extract(epoch FROM review_due_at-suspended_at)::int AS seconds FROM authority.emergency_license_review WHERE id=$1",
-        [emergency.id],
-      )
-    ).rows[0];
-    assert.equal(deadline.seconds, 86_400);
-    assert.equal((await license(emergencyReview)).status, 403);
-    const emergencyLift = { ...lift, version: 4, id: randomUUID() };
-    assert.equal((await license(emergencyLift)).status, 201);
-    assert.equal(
-      (await license({ ...approveTrial, id: emergencyLift.id }, checkerCookie))
-        .status,
-      400,
-    );
-    assert.equal((await license(emergencyReview, checkerCookie)).status, 201);
-    assert.equal((await facts()).facts.state, "SUSPENDED");
-    assert.equal(
-      (await license({ ...approveTrial, id: emergencyLift.id }, checkerCookie))
-        .status,
-      400,
-    );
-    const savedTerm = (
-      await pool.query(
-        "SELECT starts_at,ends_at,grace_ends_at FROM authority.license_term WHERE company_id=$1",
-        [tenant],
-      )
-    ).rows[0];
-    await pool.query(
-      "UPDATE authority.license_term SET starts_at=clock_timestamp()-interval '1 day',ends_at=clock_timestamp()+interval '1 day',grace_ends_at=clock_timestamp()+interval '2 days' WHERE company_id=$1",
-      [tenant],
-    );
-    assert.equal(
-      (await license({ ...approveTrial, id: emergencyLift.id }, checkerCookie))
-        .status,
-      201,
-    );
-    await pool.query(
-      "UPDATE authority.license_term SET starts_at=$2,ends_at=$3,grace_ends_at=$4 WHERE company_id=$1",
-      [tenant, savedTerm.starts_at, savedTerm.ends_at, savedTerm.grace_ends_at],
-    );
-    console.log(
-      "PASS emergency TOTP replay denial, independent review and separate lift",
-    );
+    assert.equal((await license(emergency)).status, 403);
+    console.log("PASS emergency suspension is disabled by policy");
     console.log(
       "PASS company license trial scheduling, independent approval, duplicate approval race, overlap and suspension",
     );
@@ -1104,7 +1054,7 @@ export async function verifyAuth(
       401,
     );
     console.log(
-      "PASS platform MFA enrollment, single-use recovery, password change, reset race, and logout",
+      "PASS retained MFA enrollment support, password change, single-use reset race, and logout",
     );
 
     const adminFixture = await provision(
@@ -1131,7 +1081,7 @@ export async function verifyAuth(
       role: "ADMIN",
     });
     assert.equal(adminLicense.state, "SCHEDULED");
-    assert.equal(adminLicense.version, 5);
+    assert.equal(adminLicense.version, 3);
     assert.equal(
       (await request("license-events", { cookie: platformCookie })).status,
       401,
@@ -1149,7 +1099,7 @@ export async function verifyAuth(
         const chunk = await reader.read();
         assert.equal(chunk.done, false);
         messages += Buffer.from(chunk.value).toString();
-      } while (!messages.includes('"version":5'));
+      } while (!messages.includes('"version":3'));
     } finally {
       await reader.cancel();
     }
@@ -1157,7 +1107,7 @@ export async function verifyAuth(
       "SELECT count(*)::int AS count FROM authority.license_outbox WHERE company_id=$1 AND delivered_at IS NOT NULL",
       [tenant],
     );
-    assert.equal(delivered.rows[0].count, 5);
+    assert.equal(delivered.rows[0].count, 3);
     const scopedToken = primitives.opaqueToken();
     await pool.query(
       `WITH original AS (
@@ -1188,7 +1138,7 @@ export async function verifyAuth(
         assert.equal(chunk.done, false);
         scopedMessages += Buffer.from(chunk.value).toString();
       } while (!scopedMessages.includes('"version":0'));
-      assert.doesNotMatch(scopedMessages, /"version":5/);
+      assert.doesNotMatch(scopedMessages, /"version":3/);
       await pool.query(
         "UPDATE identity.session SET revoked_at=clock_timestamp() WHERE digest=$1",
         [primitives.digest(scopedToken)],
@@ -1266,6 +1216,34 @@ export async function verifyAuth(
       401,
     );
     assert.equal((await post("refresh", {}, adminCookie)).status, 401);
+
+    const multi = await provision("multiple-memberships", "company", "USER");
+    await pool.query(
+      `INSERT INTO identity.membership(tenant_id,user_id,login,status)
+       SELECT $1,id,'multiple-memberships','ACTIVE' FROM identity.company_user WHERE email=$2`,
+      [otherTenant, multi.account.email],
+    );
+    const choices = await login(multi.account);
+    assert.equal(choices.status, 200);
+    assert.equal(cookie(choices), "");
+    const { companies } = await choices.json();
+    assert.equal(companies.length, 2);
+    assert.equal(
+      (await login({ ...multi.account, membership: randomUUID() })).status,
+      401,
+    );
+    const selected = await login({
+      ...multi.account,
+      membership: companies[1].id,
+    });
+    assert.equal(selected.status, 200);
+    assert.equal(
+      (await request("context", { cookie: cookie(selected) })).status,
+      200,
+    );
+    console.log(
+      "PASS multi-company selection requires password and a verified membership",
+    );
 
     const limited = await provision("limited-verification", "company", "USER");
     const limitedData = {

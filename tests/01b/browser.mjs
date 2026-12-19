@@ -99,7 +99,14 @@ export async function startReview(apiPort, port) {
     throw error;
   }
 }
-export async function verifyBrowser(edge, origin, account, code, role) {
+export async function verifyBrowser(
+  edge,
+  origin,
+  account,
+  _code,
+  role,
+  authOnly = false,
+) {
   const debuggingPort = await freePort();
   const profile = await mkdtemp(join(tmpdir(), "nexsuite-edge-"));
   const browser = spawn(
@@ -166,6 +173,7 @@ export async function verifyBrowser(edge, origin, account, code, role) {
       return result.result.value;
     }
     async function screenshot(name) {
+      if (authOnly) return;
       const dir = fileURLToPath(
         new URL("../../.local/01b-browser/", import.meta.url),
       );
@@ -203,20 +211,10 @@ export async function verifyBrowser(edge, origin, account, code, role) {
         "document.querySelector('form button:not([disabled])') !== null",
       ),
     );
-    await evaluate(`(() => {
-      const select=document.querySelector('select[name="realm"]');
-      select.value=${JSON.stringify(account.realm)};
-      select.dispatchEvent(new Event('change',{bubbles:true}));
-    })()`);
-    await waitFor(() =>
-      evaluate(
-        `Boolean(document.querySelector('input[name="company"]')) === ${account.realm === "company"}`,
-      ),
-    );
     await screenshot("login-" + role.toLowerCase());
     await evaluate(`(() => {
-     const values=${JSON.stringify({ ...account, code: code() })};
-     for(const name of ['company','login','password','code']){
+     const values=${JSON.stringify({ email: account.email, password: account.password })};
+     for(const name of ['email','password']){
        const field=document.querySelector('input[name="'+name+'"]');
        if(!field)continue;
        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,values[name]);
@@ -237,24 +235,25 @@ export async function verifyBrowser(edge, origin, account, code, role) {
     );
     assert.equal(await evaluate("location.pathname"), "/dashboard");
     await screenshot("session-" + role.toLowerCase());
-    if (role === "SUPER_ADMIN") {
-      await evaluate(
-        "Array.from(document.querySelectorAll('main a')).find(a=>a.getAttribute('href')==='/companies').click()",
-      );
-      await waitFor(() =>
-        evaluate(
-          "document.querySelector('h1')?.textContent === 'Companies' && document.querySelector('.ns-table') !== null",
-        ),
-      );
-      await screenshot("company-registry");
-      await evaluate(
-        "Array.from(document.querySelectorAll('button')).find(button=>button.textContent==='Register company').click()",
-      );
-      await waitFor(() =>
-        evaluate("document.querySelector('input[name=code]') !== null"),
-      );
-      await screenshot("company-onboarding");
-      await evaluate(`(() => {
+    if (!authOnly) {
+      if (!authOnly && role === "SUPER_ADMIN") {
+        await evaluate(
+          "Array.from(document.querySelectorAll('main a')).find(a=>a.getAttribute('href')==='/companies').click()",
+        );
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('h1')?.textContent === 'Companies' && document.querySelector('.ns-table') !== null",
+          ),
+        );
+        await screenshot("company-registry");
+        await evaluate(
+          "Array.from(document.querySelectorAll('button')).find(button=>button.textContent==='Register company').click()",
+        );
+        await waitFor(() =>
+          evaluate("document.querySelector('input[name=code]') !== null"),
+        );
+        await screenshot("company-onboarding");
+        await evaluate(`(() => {
         const values={code:"browser-onboarding",legal:"Browser Agency Ltd",name:"Browser Agency",owner:"Review Owner",phone:"+8801700000000",email:"owner@example.invalid",address:"Synthetic office",adminEmail:"admin@example.invalid"};
         for(const [name,value] of Object.entries(values)){
           const field=document.querySelector('input[name="'+name+'"]');
@@ -264,51 +263,51 @@ export async function verifyBrowser(edge, origin, account, code, role) {
         document.querySelector('input[name=verticals][value=TOUR]').click();
         document.querySelector('.ns-registry-form').requestSubmit();
       })()`);
-      await waitFor(() =>
-        evaluate(
-          "document.querySelector('.ns-table')?.textContent.includes('Browser Agency')",
-        ),
-      );
-      await screenshot("company-registry-saved");
-      await cdp("Page.navigate", { url: origin + "/catalog" });
-      await waitFor(() =>
-        evaluate(
-          "document.querySelector('h1')?.textContent === 'Catalog and plans' && document.querySelector('input[name=code]') !== null",
-        ),
-      );
-      await evaluate(`(() => {
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('.ns-table')?.textContent.includes('Browser Agency')",
+          ),
+        );
+        await screenshot("company-registry-saved");
+        await cdp("Page.navigate", { url: origin + "/catalog" });
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('h1')?.textContent === 'Catalog and plans' && document.querySelector('input[name=code]') !== null",
+          ),
+        );
+        await evaluate(`(() => {
         document.querySelector('input[name=code]').value='browser-travel';
         document.querySelector('input[name=name]').value='Browser Travel';
         document.querySelector('select[name=category]').value='VERTICAL';
         document.querySelector('.ns-registry-form').requestSubmit();
       })()`);
-      await waitFor(() =>
-        evaluate(
-          "document.querySelector('.ns-table')?.textContent.includes('Browser Travel')",
-        ),
-      );
-      await screenshot("catalog");
-      await evaluate(`(() => {
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('.ns-table')?.textContent.includes('Browser Travel')",
+          ),
+        );
+        await screenshot("catalog");
+        await evaluate(`(() => {
         const select=Array.from(document.querySelectorAll('select')).find(s=>Array.from(s.options).some(o=>o.value==='draft'));
         select.value='draft';
         select.dispatchEvent(new Event('change',{bubbles:true}));
       })()`);
-      await waitFor(() =>
-        evaluate(
-          "document.querySelector('input[name=effectiveFrom]') !== null",
-        ),
-      );
-      await screenshot("plan-version");
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('input[name=effectiveFrom]') !== null",
+          ),
+        );
+        await screenshot("plan-version");
 
-      await evaluate(`(() => {
+        await evaluate(`(() => {
         const choose=Array.from(document.querySelectorAll('select')).find(s=>Array.from(s.options).some(o=>o.value==='feature'));
         choose.value="feature";
         choose.dispatchEvent(new Event("change",{bubbles:true}));
       })()`);
-      await waitFor(() =>
-        evaluate("document.querySelector('select[name=module]') !== null"),
-      );
-      await evaluate(`(() => {
+        await waitFor(() =>
+          evaluate("document.querySelector('select[name=module]') !== null"),
+        );
+        await evaluate(`(() => {
         const form=document.querySelector('.ns-registry-form');
         form.elements.code.value='browser-travel.overview';
         form.elements.name.value='Browser travel overview';
@@ -316,22 +315,22 @@ export async function verifyBrowser(edge, origin, account, code, role) {
         form.querySelector('input[name=actions][value=View]').click();
         form.requestSubmit();
       })()`);
-      await waitFor(() =>
-        evaluate(
-          "document.querySelector('.ns-table')?.textContent.includes('browser-travel.overview')",
-        ),
-      );
-      await evaluate(`(() => {
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('.ns-table')?.textContent.includes('browser-travel.overview')",
+          ),
+        );
+        await evaluate(`(() => {
         const choose=Array.from(document.querySelectorAll('select')).find(s=>Array.from(s.options).some(o=>o.value==='draft'));
         choose.value="draft";
         choose.dispatchEvent(new Event("change",{bubbles:true}));
       })()`);
-      await waitFor(() =>
-        evaluate(
-          "document.querySelector('input[name=effectiveFrom]') !== null",
-        ),
-      );
-      await evaluate(`(() => {
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('input[name=effectiveFrom]') !== null",
+          ),
+        );
+        await evaluate(`(() => {
         const form=document.querySelector('.ns-registry-form');
         form.elements.name.value='Browser draft plan';
         form.elements.effectiveFrom.value='2032-01-01';
@@ -341,126 +340,120 @@ export async function verifyBrowser(edge, origin, account, code, role) {
         form.querySelector('input[name="action:browser-travel.overview"]').click();
         form.requestSubmit();
       })()`);
-      await waitFor(() =>
-        evaluate(
-          "Array.from(document.querySelectorAll('table')).some(table=>table.textContent.includes('Browser draft plan'))",
-        ),
-      );
-      await screenshot("plan-version-saved");
+        await waitFor(() =>
+          evaluate(
+            "Array.from(document.querySelectorAll('table')).some(table=>table.textContent.includes('Browser draft plan'))",
+          ),
+        );
+        await screenshot("plan-version-saved");
 
-      await cdp("Page.navigate", { url: origin + "/licenses" });
-      await waitFor(() =>
-        evaluate(
-          "document.querySelector('h1')?.textContent === 'Company licenses' && document.querySelector('select')?.options.length > 1",
-        ),
-      );
-      await evaluate(`(() => {
+        await cdp("Page.navigate", { url: origin + "/licenses" });
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('h1')?.textContent === 'Company licenses' && document.querySelector('select')?.options.length > 1",
+          ),
+        );
+        await evaluate(`(() => {
         const company = document.querySelector('select');
         company.selectedIndex = 1;
         company.dispatchEvent(new Event('change', {bubbles: true}));
       })()`);
-      await waitFor(() =>
-        evaluate(
-          "Array.from(document.querySelectorAll('h2')).some(heading => heading.textContent === 'No license issued')",
-        ),
-      );
-      await screenshot("company-licenses");
-      await evaluate(`(() => {
-        const operation = Array.from(document.querySelectorAll('select')).find(
-          (select) => Array.from(select.options).some((option) => option.value === 'EMERGENCY'),
+        await waitFor(() =>
+          evaluate(
+            "Array.from(document.querySelectorAll('h2')).some(heading => heading.textContent === 'No license issued')",
+          ),
         );
-        operation.value = 'EMERGENCY';
-        operation.dispatchEvent(new Event('change', {bubbles: true}));
-      })()`);
-      await waitFor(() =>
-        evaluate(
-          "document.querySelector('input[autocomplete=one-time-code]')?.required === true",
-        ),
-      );
-      await screenshot("emergency-license-review");
+        await screenshot("company-licenses");
+        assert.equal(
+          await evaluate(
+            "Array.from(document.querySelectorAll('option')).some(option=>option.value==='EMERGENCY')",
+          ),
+          false,
+        );
 
-      await cdp("Page.navigate", { url: origin + "/dashboard" });
+        await cdp("Page.navigate", { url: origin + "/dashboard" });
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('h1')?.textContent === 'Platform overview'",
+          ),
+        );
+      } else {
+        await cdp("Page.navigate", { url: origin + "/licenses" });
+        await waitFor(() =>
+          evaluate(
+            "location.pathname === '/dashboard' && document.querySelector('h1')?.textContent === 'Company overview'",
+          ),
+        );
+        await cdp("Page.navigate", { url: origin + "/companies" });
+        await waitFor(() =>
+          evaluate(
+            "location.pathname === '/dashboard' && document.querySelector('h1')?.textContent === 'Company overview'",
+          ),
+        );
+      }
+      await evaluate("document.querySelector('.ns-desktop-toggle').click()");
       await waitFor(() =>
         evaluate(
-          "document.querySelector('h1')?.textContent === 'Platform overview'",
+          "document.querySelector('.ns-shell').classList.contains('ns-collapsed')",
         ),
       );
-    } else {
-      await cdp("Page.navigate", { url: origin + "/licenses" });
+      await evaluate("document.querySelector('.ns-search input').focus()");
       await waitFor(() =>
         evaluate(
-          "location.pathname === '/dashboard' && document.querySelector('h1')?.textContent === 'Company overview'",
+          "document.querySelector('.ns-search nav')?.textContent.includes('Account security')",
         ),
       );
-      await cdp("Page.navigate", { url: origin + "/companies" });
+      await evaluate(
+        "Array.from(document.querySelectorAll('.ns-search nav a')).find(link=>link.textContent.includes('Account security')).click()",
+      );
       await waitFor(() =>
         evaluate(
-          "location.pathname === '/dashboard' && document.querySelector('h1')?.textContent === 'Company overview'",
+          "document.querySelector('h1')?.textContent === 'Account security'",
+        ),
+      );
+      await evaluate(
+        "Array.from(document.querySelectorAll('main a')).find(link=>link.textContent==='Back to NexSuite').click()",
+      );
+      await waitFor(() =>
+        evaluate(
+          "/^(Platform|Company) overview$/.test(document.querySelector('h1')?.textContent)",
+        ),
+      );
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width: 820,
+        height: 1000,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      assert.ok(
+        await evaluate("document.documentElement.scrollWidth <= innerWidth"),
+      );
+      await screenshot("tablet-" + role.toLowerCase());
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 1,
+        mobile: true,
+      });
+      assert.ok(
+        await evaluate("document.documentElement.scrollWidth <= innerWidth"),
+      );
+      await evaluate("document.querySelector('.ns-mobile-toggle').click()");
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('.ns-shell').classList.contains('ns-drawer-open')",
+        ),
+      );
+      await screenshot("mobile-" + role.toLowerCase());
+      await evaluate(
+        "document.querySelector('.ns-mobile-toggle').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))",
+      );
+      await waitFor(() =>
+        evaluate(
+          "!document.querySelector('.ns-shell').classList.contains('ns-drawer-open')",
         ),
       );
     }
-    await evaluate("document.querySelector('.ns-desktop-toggle').click()");
-    await waitFor(() =>
-      evaluate(
-        "document.querySelector('.ns-shell').classList.contains('ns-collapsed')",
-      ),
-    );
-    await evaluate("document.querySelector('.ns-search input').focus()");
-    await waitFor(() =>
-      evaluate(
-        "document.querySelector('.ns-search nav')?.textContent.includes('Account security')",
-      ),
-    );
-    await evaluate(
-      "Array.from(document.querySelectorAll('.ns-search nav a')).find(link=>link.textContent.includes('Account security')).click()",
-    );
-    await waitFor(() =>
-      evaluate(
-        "document.querySelector('h1')?.textContent === 'Account security'",
-      ),
-    );
-    await evaluate(
-      "Array.from(document.querySelectorAll('main a')).find(link=>link.textContent==='Back to NexSuite').click()",
-    );
-    await waitFor(() =>
-      evaluate(
-        "/^(Platform|Company) overview$/.test(document.querySelector('h1')?.textContent)",
-      ),
-    );
-    await cdp("Emulation.setDeviceMetricsOverride", {
-      width: 820,
-      height: 1000,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    assert.ok(
-      await evaluate("document.documentElement.scrollWidth <= innerWidth"),
-    );
-    await screenshot("tablet-" + role.toLowerCase());
-    await cdp("Emulation.setDeviceMetricsOverride", {
-      width: 390,
-      height: 844,
-      deviceScaleFactor: 1,
-      mobile: true,
-    });
-    assert.ok(
-      await evaluate("document.documentElement.scrollWidth <= innerWidth"),
-    );
-    await evaluate("document.querySelector('.ns-mobile-toggle').click()");
-    await waitFor(() =>
-      evaluate(
-        "document.querySelector('.ns-shell').classList.contains('ns-drawer-open')",
-      ),
-    );
-    await screenshot("mobile-" + role.toLowerCase());
-    await evaluate(
-      "document.querySelector('.ns-mobile-toggle').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))",
-    );
-    await waitFor(() =>
-      evaluate(
-        "!document.querySelector('.ns-shell').classList.contains('ns-drawer-open')",
-      ),
-    );
     await cdp("Emulation.setDeviceMetricsOverride", {
       width: 1280,
       height: 1000,
@@ -471,11 +464,13 @@ export async function verifyBrowser(edge, origin, account, code, role) {
       "document.querySelector('summary').click(); Array.from(document.querySelectorAll('details button')).find(button=>button.textContent==='Sign out').click(); Array.from(document.querySelectorAll('dialog button')).find(button=>button.textContent==='Sign out').click()",
     );
     await waitFor(() =>
-      evaluate("document.querySelector('h1')?.textContent === 'Sign in'"),
+      evaluate(
+        "document.querySelector('h1')?.textContent === 'Sign in to NexSuite'",
+      ),
     );
     await screenshot("logout");
     console.log(
-      "PASS Edge login, TOTP, authenticated landing and logout",
+      "PASS Edge email login, authenticated landing and logout",
       role,
     );
   } finally {

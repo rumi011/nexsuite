@@ -11,7 +11,6 @@ import {
 } from "@nestjs/common";
 import { digest } from "./auth-crypto";
 import { CompanyRegistry } from "./company-registry";
-import { IdentityService } from "./identity";
 
 function uuid(value: unknown) {
   if (
@@ -39,7 +38,6 @@ function date(value: unknown) {
 export class CompanyLicenseController {
   constructor(
     @Inject(CompanyRegistry) private readonly registry: CompanyRegistry,
-    @Inject(IdentityService) private readonly identity: IdentityService,
   ) {}
 
   private token(cookie?: string) {
@@ -99,13 +97,8 @@ export class CompanyLicenseController {
         "Provide the expected version and a reason.",
       );
     if (operation === "EMERGENCY")
-      return this.identity.emergencySuspend(
-        this.token(cookie),
-        uuid(body.company),
-        uuid(body.id),
-        Number(version),
-        String(reason).trim(),
-        body.code,
+      throw new ForbiddenException(
+        "Emergency suspension is disabled pending an approved step-up control.",
       );
     if (operation === "REVIEW_EMERGENCY") {
       if (typeof body.confirmed !== "boolean")

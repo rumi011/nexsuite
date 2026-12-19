@@ -43,13 +43,7 @@ type Reply = {
   cookie(name: string, value: string, options: object): void;
   clearCookie(name: string, options: object): void;
 };
-type Login = {
-  realm?: unknown;
-  company?: unknown;
-  login?: unknown;
-  password?: unknown;
-  code?: unknown;
-};
+type Login = { email?: unknown; password?: unknown; membership?: unknown };
 export class IdentityService {
   private readonly pool: Pool | undefined;
   private readonly key: Buffer | undefined;
@@ -121,117 +115,78 @@ export class IdentityService {
     );
     if (result.rows[0].attempts > limit) throw new UnauthorizedException();
   }
-  private loginDiagnostic(
-    reason: "credentials" | "inactive" | "factor" | "changed",
-  ) {
-    if (process.env.NEX_LOCAL_REVIEW_DIAGNOSTICS === "1")
-      console.info("01B sign-in rejected:", reason);
-  }
 
   async login(input: Login, source: string) {
-    const { realm, company, login, password, code } = input;
+    const { email, password, membership } = input;
     if (
-      (realm !== "platform" && realm !== "company") ||
-      typeof login !== "string" ||
-      login.length > 254 ||
+      typeof email !== "string" ||
+      !email.trim() ||
+      email.length > 254 ||
       typeof password !== "string" ||
       password.length > 1024 ||
-      typeof company !== "string" ||
-      company.length > 63 ||
-      (code !== undefined && (typeof code !== "string" || code.length > 43))
+      (membership !== undefined &&
+        (typeof membership !== "string" ||
+          !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(membership)))
     )
       throw new UnauthorizedException();
-    const name = login.trim().toLowerCase(),
-      slug = realm === "company" ? company.trim().toLowerCase() : "";
-    for (const [bucket, limit] of [
-      [["source", source], 30],
-      [[realm, slug, name], 5],
-    ] as const) {
-      await this.rateLimit(digest(JSON.stringify(bucket)), limit);
-    }
-    const candidate = (
-      await this.db().query(
-        `
-      SELECT c.id,c.password_hash,m.id AS membership,
-        coalesce(p.status='ACTIVE',u.status='ACTIVE' AND m.status='ACTIVE' AND t.status IN ('ACTIVE','TRIAL'),false) AS active
-      FROM identity.credential c
-      LEFT JOIN authority.platform_user p ON p.id=c.platform_user_id
-      LEFT JOIN identity.company_user u ON u.id=c.company_user_id
-      LEFT JOIN identity.membership m ON m.user_id=u.id
-      LEFT JOIN authority.company t ON t.id=m.tenant_id
-      WHERE c.realm=$1 AND (($1='platform' AND lower(p.email)=$2) OR ($1='company' AND m.login=$2 AND t.slug=$3))
-      LIMIT 2`,
-        [realm, name, slug],
-      )
-    ).rows;
-    const user = candidate.length === 1 ? candidate[0] : undefined;
-    this.dummy ??= hashPassword(opaqueToken());
-    const valid = await verifyPassword(
-      user?.password_hash ?? (await this.dummy),
-      password,
+    const name = email.trim().toLowerCase();
+    await this.rateLimit(digest(JSON.stringify(["source", source])), 30);
+    await this.rateLimit(digest(JSON.stringify(["email", name])), 5);
+    const { rows: candidates } = await this.db().query(
+      `SELECT c.id,c.password_hash,c.realm FROM identity.credential c
+       LEFT JOIN authority.platform_user p ON p.id=c.platform_user_id
+       LEFT JOIN identity.company_user u ON u.id=c.company_user_id
+       WHERE (lower(p.email)=$1 AND p.status='ACTIVE') OR (lower(u.email)=$1 AND u.status='ACTIVE')
+       LIMIT 3`,
+      [name],
     );
+    this.dummy ??= hashPassword(opaqueToken());
+    const verified = await Promise.all(
+      candidates.length === 0
+        ? [verifyPassword(await this.dummy, password)]
+        : candidates.map((candidate) =>
+            verifyPassword(candidate.password_hash, password),
+          ),
+    );
+    const matching = candidates.filter((_, index) => verified[index]);
+    const user =
+      matching.length === 1 && candidates.length < 3 ? matching[0] : undefined;
     const result = await this.transaction(async (db) => {
-      if (!valid || !user?.active) {
-        this.loginDiagnostic(valid ? "inactive" : "credentials");
-        await this.event(
-          db,
-          user?.id ?? null,
-          user?.membership ?? null,
-          "login",
-          false,
-        );
+      if (!user) {
+        await this.event(db, null, null, "login", false);
         return null;
       }
       const locked = await db.query(
         "SELECT id FROM identity.credential WHERE id=$1 AND password_hash=$2 FOR UPDATE",
         [user.id, user.password_hash],
       );
-      if (!locked.rowCount) {
-        this.loginDiagnostic("changed");
-        return null;
-      }
-      const factor = (
-        await db.query(
-          `SELECT encrypted_secret,last_counter,extract(epoch FROM clock_timestamp()) AS seconds
-        FROM identity.mfa WHERE credential_id=$1 FOR UPDATE`,
+      if (!locked.rowCount) return null;
+      let memberId: string | null = null;
+      if (user.realm === "company") {
+        const { rows } = await db.query<{ id: string; name: string }>(
+          `SELECT m.id,t.name FROM identity.credential c
+            JOIN identity.membership m ON m.user_id=c.company_user_id AND m.status='ACTIVE'
+            JOIN authority.company t ON t.id=m.tenant_id AND t.status IN ('ACTIVE','TRIAL')
+            WHERE c.id=$1 ORDER BY t.name,m.id LIMIT 101`,
           [user.id],
-        )
-      ).rows[0];
-      const counter =
-        factor && typeof code === "string" && this.key
-          ? verifyTotp(
-              openMfa(factor.encrypted_secret, this.key, user.id),
-              code,
-              Number(factor.seconds),
-              Number(factor.last_counter),
-            )
-          : null;
-      const recovery =
-        counter === null &&
-        typeof code === "string" &&
-        /^[A-Za-z0-9_-]{43}$/.test(code)
-          ? await db.query(
-              "UPDATE identity.mfa_recovery SET used_at=clock_timestamp() WHERE digest=$1 AND credential_id=$2 AND used_at IS NULL",
-              [digest(code), user.id],
-            )
-          : null;
-      if (counter === null && !recovery?.rowCount) {
-        this.loginDiagnostic("factor");
-        await this.event(db, user.id, user.membership, "login", false);
-        return null;
-      }
-      if (counter !== null)
-        await db.query(
-          "UPDATE identity.mfa SET last_counter=$2 WHERE credential_id=$1",
-          [user.id, counter],
         );
+        if (!rows.length || rows.length > 100) return null;
+        if (membership === undefined && rows.length > 1)
+          return { companies: rows };
+        memberId =
+          (membership === undefined
+            ? rows[0]
+            : rows.find((row) => row.id === membership)
+          )?.id ?? null;
+        if (!memberId) return null;
+      } else if (membership !== undefined) return null;
       const access = opaqueToken(),
         refresh = opaqueToken();
       const session = (
         await db.query(
           `
-        INSERT INTO identity.session(credential_id,company_user_id,membership_id,digest,idle_expires_at,absolute_expires_at,mfa_verified_at)
-        SELECT c.id,c.company_user_id,m.id,$3,clock_timestamp()+interval '15 minutes',clock_timestamp()+interval '8 hours',clock_timestamp()
+        INSERT INTO identity.session(credential_id,company_user_id,membership_id,digest,idle_expires_at,absolute_expires_at)
+        SELECT c.id,c.company_user_id,m.id,$3,clock_timestamp()+interval '15 minutes',clock_timestamp()+interval '8 hours'
         FROM identity.credential c
         LEFT JOIN authority.platform_user p ON p.id=c.platform_user_id
         LEFT JOIN identity.company_user u ON u.id=c.company_user_id
@@ -240,7 +195,7 @@ export class IdentityService {
         WHERE c.id=$1 AND c.password_hash=$4 AND
           (p.status='ACTIVE' OR (u.status='ACTIVE' AND m.status='ACTIVE' AND t.status IN ('ACTIVE','TRIAL')))
         RETURNING id`,
-          [user.id, user.membership, digest(access), user.password_hash],
+          [user.id, memberId, digest(access), user.password_hash],
         )
       ).rows[0];
       if (!session) return null;
@@ -248,8 +203,8 @@ export class IdentityService {
         "INSERT INTO identity.refresh_token(digest,session_id) VALUES($1,$2)",
         [digest(refresh), session.id],
       );
-      await this.event(db, user.id, user.membership, "login", true);
-      await this.event(db, user.id, user.membership, "session_issue", true);
+      await this.event(db, user.id, memberId, "login", true);
+      await this.event(db, user.id, memberId, "session_issue", true);
       return { access, refresh };
     });
     if (!result) throw new UnauthorizedException();
@@ -262,7 +217,7 @@ export class IdentityService {
     LEFT JOIN identity.membership m ON m.id=s.membership_id
     LEFT JOIN authority.company t ON t.id=m.tenant_id
     WHERE s.revoked_at IS NULL AND least(s.idle_expires_at,s.absolute_expires_at)>clock_timestamp()
-    AND s.mfa_verified_at IS NOT NULL
+
     AND (p.status='ACTIVE' OR (u.status='ACTIVE' AND m.status='ACTIVE' AND t.status IN ('ACTIVE','TRIAL')))`;
   private async session(access: string) {
     const row = (
@@ -741,10 +696,9 @@ export class AuthController {
     @Res({ passthrough: true }) reply: Reply,
   ) {
     this.csrf(origin);
-    return this.cookies(
-      reply,
-      await this.identity.login(input ?? {}, "loopback"),
-    );
+    const result = await this.identity.login(input ?? {}, "loopback");
+    if ("companies" in result) return result;
+    return this.cookies(reply, result);
   }
   @Get("context")
   @Header("Cache-Control", "private, no-store")

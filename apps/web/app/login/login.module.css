@@ -1,0 +1,67 @@
+﻿.surface {
+  min-height: 100svh;
+  max-width: none;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 4.5rem 1.25rem;
+  background:
+    radial-gradient(ellipse at 16% 10%, #c2e9fa 0%, transparent 54%),
+    linear-gradient(155deg, #dff3ff, #f8fbff 62%, #e0edfc);
+  color: #10294a;
+}
+.brand {
+  position: absolute;
+  inset: 1.25rem auto auto 1.5rem;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.card {
+  width: min(100%, 27rem);
+  padding: clamp(1.25rem, 5vw, 2.25rem);
+  background: #ffffff;
+  border: 1px solid #c8ddef;
+  border-radius: 1.4rem;
+  box-shadow: 0 1.5rem 4rem #225d9426;
+}
+.card h1 {
+  margin: 0 0 1.5rem;
+  font-size: 1.6rem;
+  text-align: center;
+}
+.card form {
+  display: grid;
+  gap: 1rem;
+}
+.card input:not([type="checkbox"]),
+.card select {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.65rem 0.75rem;
+  font: inherit;
+  color: inherit;
+  background: #f6fbff;
+  border: 1px solid #b8cde0;
+  border-radius: 0.55rem;
+}
+.card :focus-visible {
+  outline: 3px solid #2c72b7;
+  outline-offset: 2px;
+}
+.options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  font-size: 0.85rem;
+}
+.options label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.options a {
+  color: #215b9b;
+}

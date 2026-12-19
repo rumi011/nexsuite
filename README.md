@@ -100,3 +100,9 @@ The trial preview does not activate the onboarding company or enable business wo
 Emergency suspension requires a fresh authenticator code from the Super Admin and a reason. The independent Plan Checker can confirm or reject the emergency decision. Review is due within 24 hours and the license screen flags overdue reviews. Review does not restore access; lifting still requires separate approval and an eligible term.
 
 The review command provisions a disposable Redis Queue and starts the scoped license worker. For a separately started worker, provide `NEX_OUTBOX_DATABASE_URL` (`outbox_dispatcher`), `NEX_TENANT_WORKER_DATABASE_URL` (`tenant_worker`) and `NEX_REDIS_QUEUE_URL` (the authenticated Redis Queue, not Redis Cache). The `license-refresh` queue retries failed deliveries and retains terminal failures for operator review and retry; the PostgreSQL event remains pending until acknowledged. Queue delivery only refreshes the browser's navigation context and never grants access.
+
+### Persistent local login UAT
+
+Run `corepack.cmd pnpm review:uat` from a private interactive terminal and open http://127.0.0.1:3120/login. The account is admin@nexsuite.local. The generated password is shown only on first provisioning; save it in your password manager. The dedicated Docker database and Argon2id credential persist when you stop and restart the application. The disposable automated review databases are separate.
+
+To explicitly reset the persistent local account, stop its application, then run `node scripts/local/uat.mjs --reset-admin` from a private terminal after building the API. The command revokes existing sessions and outstanding reset tokens, replaces the password hash, and prints a new password once. It does not delete the database. Do not use this local-only command against production.

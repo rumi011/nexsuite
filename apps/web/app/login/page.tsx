@@ -1,109 +1,166 @@
-"use client";
+﻿"use client";
+
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { AuthFrame, Button, Feedback } from "../components/admin-ui";
-import { useRouter } from "next/navigation";
+import { Brand, Button, Feedback, Field } from "../components/admin-ui";
+import styles from "./login.module.css";
+
+const emailKey = "nexsuite.remembered-email";
+type Company = { id: string; name: string };
 
 export default function Login() {
-  const [realm, setRealm] = useState("company");
-  const router = useRouter();
-  const [busy, setBusy] = useState(true);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(false);
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    fetch("/api/v1/auth/context", { cache: "no-store" })
-      .then(async (r) => {
-        if (r.ok) router.replace("/dashboard");
+    try {
+      const saved = localStorage.getItem(emailKey);
+      if (saved) {
+        setEmail(saved);
+        setRemember(true);
+      }
+    } catch {}
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/v1/auth/context", {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (response.ok && !controller.signal.aborted)
+          window.location.replace("/dashboard");
       })
-      .catch(() => setError("Could not check your session."))
-      .finally(() => setBusy(false));
-  }, [router]);
-  async function action(
-    path: string,
-    input?: Record<string, FormDataEntryValue>,
-  ) {
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const membership = form.get("membership");
+    const submittedEmail = String(form.get("email") ?? email);
+    const submittedPassword = String(form.get("password") ?? password);
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/v1/auth/" + path, {
+      const response = await fetch("/api/v1/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        ...(input ? { body: JSON.stringify(input) } : {}),
+        body: JSON.stringify({
+          email: submittedEmail,
+          password: submittedPassword,
+          ...(membership ? { membership } : {}),
+        }),
       });
       if (!response.ok) throw new Error();
-      router.replace("/dashboard");
+      const result = await response.json();
+      if (Array.isArray(result.companies)) {
+        setEmail(submittedEmail);
+        setPassword(submittedPassword);
+        setCompanies(result.companies);
+        return;
+      }
+      try {
+        if (remember) localStorage.setItem(emailKey, submittedEmail.trim());
+        else localStorage.removeItem(emailKey);
+      } catch {}
+      setPassword("");
+      window.location.replace("/dashboard");
     } catch {
-      setError(
-        path === "login"
-          ? "Sign-in failed. Check your details and authenticator code, then try again."
-          : "Could not update your session.",
-      );
+      setError("Sign-in failed. Check your email and password and try again.");
     } finally {
       setBusy(false);
     }
   }
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
-    void action("login", { company: "", ...data });
-  }
-  return (
-    <AuthFrame
-      title="Sign in"
-      description="Use your NexSuite account and authenticator to continue."
-    >
-      {error && <Feedback error>{error}</Feedback>}
-      <form onSubmit={submit}>
-        <label>
-          Account type
-          <select
-            name="realm"
-            value={realm}
-            onChange={(e) => setRealm(e.target.value)}
-          >
-            <option value="company">Company</option>
-            <option value="platform">Platform</option>
-          </select>
-        </label>
-        {realm === "company" && (
-          <label>
-            Company code
-            <input name="company" required maxLength={63} />
-          </label>
-        )}
-        <label>
-          {realm === "company" ? "Login" : "Email"}
-          <input
-            name="login"
-            required
-            autoComplete="username"
-            maxLength={254}
-          />
-        </label>
-        <label>
-          Password
-          <input
-            name="password"
-            type="password"
-            required
-            autoComplete="current-password"
-            maxLength={1024}
-          />
-        </label>
-        <label>
-          Authenticator or recovery code
-          <input
-            name="code"
-            required
 
-            autoComplete="one-time-code"
-            maxLength={43}
-          />
-        </label>
-        <Button disabled={busy}>{busy ? "Please wait..." : "Sign in"}</Button>
-      </form>
-      <p className="ns-auth-link">
-        <Link href="/security">Account security</Link>
-      </p>
-    </AuthFrame>
+  return (
+    <main className={styles.surface}>
+      <header className={styles.brand}>
+        <Brand />
+      </header>
+      <section className={styles.card} aria-labelledby="login-heading">
+        <h1 id="login-heading">
+          {companies.length ? "Choose a company" : "Sign in to NexSuite"}
+        </h1>
+        {error && <Feedback error>{error}</Feedback>}
+        <form onSubmit={submit}>
+          {companies.length ? (
+            <Field label="Company">
+              <select name="membership" required>
+                <option value="">Select a company</option>
+                {companies.map((company) => (
+                  <option key={company.id} value={company.id}>
+                    {company.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (
+            <>
+              <Field label="Email">
+                <input
+                  name="email"
+                  type="email"
+                  autoComplete="username"
+                  value={email}
+                  maxLength={254}
+                  onChange={(event) => setEmail(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field label="Password">
+                <input
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  maxLength={1024}
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                />
+              </Field>
+              <div className={styles.options}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(event) => {
+                      setRemember(event.target.checked);
+                      if (!event.target.checked) {
+                        try {
+                          localStorage.removeItem(emailKey);
+                        } catch {}
+                      }
+                    }}
+                  />{" "}
+                  Remember my email
+                </label>
+                <Link href="/security">Forgot password?</Link>
+              </div>
+            </>
+          )}
+          <Button disabled={busy}>
+            {busy ? "Signing in…" : companies.length ? "Continue" : "Sign in"}
+          </Button>
+          {companies.length > 0 && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setCompanies([]);
+                setPassword("");
+                setError("");
+              }}
+            >
+              Back to sign in
+            </button>
+          )}
+        </form>
+      </section>
+    </main>
   );
 }

@@ -20,3 +20,6 @@
 | **D13** | Custom Domain & White Label | **Approved** | Shared SaaS URL included; subdomains, custom domains, and white-label branding are optional licensed add-ons; verified DNS, trusted host, and TLS enforced; NexSuite branding restored on entitlement reversion. |
 | **D14** | Performance & Capacity | **Approved** | Pilot target: `10` companies / `100` users; warm guard `<= 50 ms`, save `<= 2 s`, dashboard `<= 2 s`. Incremental verification throughout development. |
 | **D15** | Access Exception & Grace Confirmation | **Approved** | `7d` configurable grace, new business transactions restricted during grace, narrow approved settlement exceptions only, `24h` emergency review, no grace on explicit non-renewal, owner historical access/export per policy. |
+### Current login policy — Product Owner amendment
+
+NexSuite sign-in uses email and password without MFA enrollment or a second factor for now. Password hashing, throttling, security logging, revocation, tenant isolation and maker-checker requirements remain. This supersedes earlier MFA requirements for ordinary sign-in in the 01B and 01E evidence. D09 emergency suspension initiation is disabled until the Product Owner approves a replacement step-up control. Existing emergency review and normal independently approved suspension remain available.

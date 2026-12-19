@@ -1,0 +1,295 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { readdir, readFile, mkdir, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import pg from "../../apps/api/node_modules/pg/lib/index.js";
+import crypto from "../../apps/api/dist/core/auth-crypto.js";
+import {
+  freePort,
+  startReview,
+  verifyBrowser,
+} from "../../tests/01b/browser.mjs";
+
+const container = "nexsuite-local-uat-postgres";
+const origin = "http://127.0.0.1:3120";
+const email = "admin@nexsuite.local";
+const reset = process.argv.includes("--reset-admin");
+const docker = (args, env = {}) =>
+  execFileSync("docker", args, {
+    encoding: "utf8",
+    windowsHide: true,
+    env: { ...process.env, ...env },
+  }).trim();
+assert.ok(process.stdout.isTTY, "Run UAT from a private interactive terminal.");
+const existing = docker([
+  "ps",
+  "-a",
+  "--filter",
+  "name=^/" + container + "$",
+  "--format",
+  "{{.Names}}",
+]);
+if (!existing) {
+  docker(
+    [
+      "run",
+      "-d",
+      "--name",
+      container,
+      "--label",
+      "nexsuite.mode=persistent-uat",
+      "-v",
+      "nexsuite-local-uat-data:/var/lib/postgresql/data",
+      "-e",
+      "POSTGRES_PASSWORD",
+      "-p",
+      "127.0.0.1::5432",
+      "postgres:17.9-alpine",
+    ],
+    {
+      POSTGRES_PASSWORD: randomBytes(32).toString("hex"),
+    },
+  );
+} else {
+  assert.equal(
+    docker([
+      "inspect",
+      "--format",
+      '{{ index .Config.Labels "nexsuite.mode" }}',
+      container,
+    ]),
+    "persistent-uat",
+  );
+  docker(["start", container]);
+}
+const secret = JSON.parse(
+  docker(["inspect", "--format", "{{json .Config.Env}}", container]),
+)
+  .find((entry) => entry.startsWith("POSTGRES_PASSWORD="))
+  ?.slice("POSTGRES_PASSWORD=".length);
+if (!/^[a-f0-9]{64}$/.test(secret ?? ""))
+  throw new Error("UAT database credentials unavailable.");
+const roleSecret = (role) =>
+  createHash("sha256")
+    .update(role + ":" + secret)
+    .digest("hex");
+const database = new URL(
+  "postgres://127.0.0.1:" +
+    docker(["port", container, "5432/tcp"]).split(":").at(-1) +
+    "/postgres",
+);
+const roleUrl = (role, password = roleSecret(role)) => {
+  const url = new URL(database);
+  url.username = role;
+  url.password = password;
+  return url.href;
+};
+const pool = new pg.Pool({
+  connectionString: roleUrl("postgres", secret),
+  max: 1,
+  connectionTimeoutMillis: 2500,
+});
+for (let attempt = 0; ; attempt++) {
+  try {
+    await pool.query("SELECT 1");
+    break;
+  } catch (error) {
+    if (attempt >= 60) throw error;
+    await delay(250);
+  }
+}
+const db = await pool.connect();
+let newPassword;
+try {
+  await db.query("SELECT pg_advisory_lock(90231)");
+  await db.query(
+    "CREATE SCHEMA IF NOT EXISTS uat_bootstrap; REVOKE ALL ON SCHEMA uat_bootstrap FROM PUBLIC; CREATE TABLE IF NOT EXISTS uat_bootstrap.migration (file text PRIMARY KEY)",
+  );
+  const applied = new Set(
+    (await db.query("SELECT file FROM uat_bootstrap.migration")).rows.map(
+      (row) => row.file,
+    ),
+  );
+  if (!applied.size) {
+    await db.query(
+      "REVOKE ALL ON DATABASE postgres FROM PUBLIC; REVOKE ALL ON SCHEMA public FROM PUBLIC",
+    );
+    for (const role of [
+      "identity_service",
+      "platform_service",
+      "billing_service",
+      "tenant_runtime",
+      "tenant_worker",
+      "outbox_dispatcher",
+    ]) {
+      const found = await db.query("SELECT 1 FROM pg_roles WHERE rolname=$1", [
+        role,
+      ]);
+      if (!found.rowCount)
+        await db.query(
+          "CREATE ROLE " +
+            role +
+            " LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '" +
+            roleSecret(role) +
+            "'",
+        );
+      await db.query("GRANT CONNECT ON DATABASE postgres TO " + role);
+    }
+    await db.query(
+      "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='migration_role') THEN CREATE ROLE migration_role NOLOGIN NOINHERIT; END IF; END $$; GRANT CREATE ON DATABASE postgres TO migration_role; ALTER SCHEMA public OWNER TO migration_role; GRANT USAGE ON SCHEMA uat_bootstrap TO migration_role; GRANT INSERT ON uat_bootstrap.migration TO migration_role",
+    );
+  }
+  const directory = new URL(
+    "../../infra/postgres/migrations/",
+    import.meta.url,
+  );
+  const files = (await readdir(directory))
+    .filter((file) => /^\d{3}_[a-z0-9_]+\.sql$/.test(file))
+    .sort();
+  for (const file of files) {
+    if (applied.has(file)) continue;
+    const sql = (await readFile(new URL(file, directory), "utf8"))
+      .replace(/^BEGIN;\s*/i, "")
+      .replace(/\s*COMMIT;\s*$/i, "");
+    await db.query("BEGIN");
+    await db.query("SET LOCAL ROLE migration_role");
+    await db.query(sql);
+    await db.query("INSERT INTO uat_bootstrap.migration(file) VALUES($1)", [
+      file,
+    ]);
+    await db.query("COMMIT");
+  }
+  const existingAdmin = (
+    await db.query(
+      "SELECT c.id FROM identity.credential c JOIN authority.platform_user p ON p.id=c.platform_user_id WHERE p.email=$1",
+      [email],
+    )
+  ).rows[0];
+  if (!existingAdmin || reset) {
+    const password = crypto.opaqueToken();
+    newPassword = password;
+    const hash = await crypto.hashPassword(password);
+    await db.query("BEGIN");
+    if (existingAdmin) {
+      await db.query(
+        "UPDATE identity.credential SET password_hash=$2 WHERE id=$1",
+        [existingAdmin.id, hash],
+      );
+      await db.query(
+        "UPDATE identity.session SET revoked_at=clock_timestamp() WHERE credential_id=$1 AND revoked_at IS NULL",
+        [existingAdmin.id],
+      );
+      await db.query(
+        "UPDATE identity.password_reset SET used_at=clock_timestamp() WHERE credential_id=$1 AND used_at IS NULL",
+        [existingAdmin.id],
+      );
+      await db.query("DELETE FROM identity.login_attempt WHERE digest=$1", [
+        crypto.digest(JSON.stringify(["email", email])),
+      ]);
+    } else {
+      await db.query(
+        "WITH account AS (INSERT INTO authority.platform_user(email,role,mfa_enabled) VALUES($1,'SUPER_ADMIN',false) RETURNING id) INSERT INTO identity.credential(platform_user_id,password_hash) SELECT id,$2 FROM account",
+        [email, hash],
+      );
+    }
+    await db.query("COMMIT");
+    console.log("Local Super Admin email:", email);
+    console.log("Local password (save privately; shown only now):", password);
+  }
+} finally {
+  db.release(true);
+  await pool.end();
+}
+if (reset) process.exit(0);
+async function startup() {
+  const port = await freePort();
+  const api = spawn(
+    process.execPath,
+    [fileURLToPath(new URL("../../apps/api/dist/main.js", import.meta.url))],
+    {
+      stdio: "ignore",
+      windowsHide: true,
+      env: {
+        ...process.env,
+        API_PORT: String(port),
+        NEX_WEB_ORIGIN: origin,
+        NEX_IDENTITY_DATABASE_URL: roleUrl("identity_service"),
+        NEX_PLATFORM_DATABASE_URL: roleUrl("platform_service"),
+        NEX_MFA_KEY: roleSecret("local-mfa-storage"),
+      },
+    },
+  );
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const ready = await fetch("http://127.0.0.1:" + port + "/api/v1/health", {
+        signal: AbortSignal.timeout(1500),
+      }).then(
+        (response) => response.ok,
+        () => false,
+      );
+      if (ready) break;
+      if (attempt >= 60 || api.exitCode !== null)
+        throw new Error("The local API did not become ready.");
+      await delay(500);
+    }
+    const preview = await startReview(port, 3120);
+    return {
+      preview,
+      api,
+      close() {
+        preview.close();
+        api.kill();
+      },
+    };
+  } catch (error) {
+    api.kill();
+    throw error;
+  }
+}
+let runtime = await startup();
+try {
+  if (process.env.NEX_UAT_VERIFY_EDGE && newPassword) {
+    const account = { email, password: newPassword, realm: "platform" };
+    await verifyBrowser(
+      process.env.NEX_UAT_VERIFY_EDGE,
+      origin,
+      account,
+      undefined,
+      "SUPER_ADMIN",
+      true,
+    );
+    runtime.close();
+    runtime = await startup();
+    await verifyBrowser(
+      process.env.NEX_UAT_VERIFY_EDGE,
+      origin,
+      account,
+      undefined,
+      "SUPER_ADMIN",
+      true,
+    );
+    await mkdir(".local", { recursive: true });
+    await writeFile(
+      ".local/uat-restart-result.txt",
+      "PASS browser login, logout, restart and repeat login using the same account and URL",
+    );
+    console.log(
+      "PASS browser sign-in and logout before and after application restart with the same account",
+    );
+  }
+  console.log("Open " + origin + "/login");
+  console.log(
+    "Super Admin: " +
+      email +
+      ". Press Ctrl+C to stop the application; its database is retained.",
+  );
+  await new Promise((resolve, reject) => {
+    process.once("SIGINT", resolve);
+    process.once("SIGTERM", resolve);
+    runtime.api.once("exit", () => reject(new Error("The local API exited.")));
+  });
+} finally {
+  runtime.close();
+}

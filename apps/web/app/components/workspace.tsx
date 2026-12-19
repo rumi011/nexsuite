@@ -266,7 +266,7 @@ function WorkspaceShell({
                 ◇
               </span>
               <h2>Account security</h2>
-              <p>Manage your password, authenticator and recovery options.</p>
+              <p>Manage your password and recovery options.</p>
               <Link className="ns-button ns-secondary" href="/security">
                 Open account security
               </Link>
