@@ -6,7 +6,7 @@ const { IdentityService } = runtime;
 const { runTenantTransaction } = transactions;
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
@@ -317,6 +317,13 @@ export async function verifyAuth(
       realm: "company",
       company: "alpha-travels",
       role: "USER",
+      license: {
+        state: "PENDING",
+        version: 0,
+        term: null,
+        endsAt: null,
+        nextStart: null,
+      },
     });
 
     const runtime = runtimePool.createRolePool({
@@ -619,6 +626,88 @@ export async function verifyAuth(
       (p) => p.id === draftId,
     );
     assert.equal(published.status, "PUBLISHED");
+    const trial = {
+      id: randomUUID(),
+      company: tenant,
+      plan: draftId,
+      version: 0,
+      operation: "TRIAL",
+      startsOn: "2031-03-15",
+      reason: "Synthetic scheduled trial",
+    };
+    const license = (data, as = platformCookie) => post("licenses", data, as);
+    const facts = async (company = tenant) =>
+      (
+        await request("licenses?company=" + company, { cookie: platformCookie })
+      ).json();
+    assert.equal((await request("licenses?company=" + tenant)).status, 403);
+    assert.equal(
+      (await license({ ...trial, startsOn: "2031-02-29" })).status,
+      400,
+    );
+    assert.equal((await license(trial)).status, 201);
+    const approveTrial = {
+      id: trial.id,
+      company: tenant,
+      operation: "APPROVE",
+    };
+    assert.equal((await license(approveTrial)).status, 403);
+    const approved = await Promise.all([
+      license(approveTrial, checkerCookie),
+      license(approveTrial, checkerCookie),
+    ]);
+    assert.deepEqual(
+      await Promise.all(
+        approved.map(async (response) => {
+          assert.equal(response.status, 201);
+          return response.json();
+        }),
+      ),
+      [{ version: 1 }, { version: 1 }],
+    );
+    assert.equal((await facts()).facts.state, "SCHEDULED");
+    assert.equal((await facts(otherTenant)).facts.state, "PENDING");
+    const overlapping = { ...trial, id: randomUUID(), version: 1 };
+    assert.equal((await license(overlapping)).status, 201);
+    assert.equal(
+      (await license({ ...approveTrial, id: overlapping.id }, checkerCookie))
+        .status,
+      409,
+    );
+    const suspend = {
+      id: randomUUID(),
+      company: tenant,
+      version: 1,
+      operation: "SUSPEND",
+      reason: "Synthetic suspension",
+    };
+    assert.equal((await license(suspend)).status, 201);
+    assert.equal(
+      (await license({ ...approveTrial, id: suspend.id }, checkerCookie))
+        .status,
+      201,
+    );
+    assert.equal((await facts()).facts.state, "SUSPENDED");
+    const lift = {
+      ...suspend,
+      version: 2,
+      operation: "LIFT",
+      id: randomUUID(),
+    };
+    assert.equal((await license(lift)).status, 201);
+    assert.equal(
+      (await license({ ...approveTrial, id: lift.id }, checkerCookie)).status,
+      201,
+    );
+    assert.equal((await facts()).facts.state, "SCHEDULED");
+    const issued = await pool.query(
+      "SELECT (SELECT count(*)::int FROM authority.license_outbox WHERE company_id=$1) AS events, (SELECT count(*)::int FROM authority.license_term WHERE company_id=$1) AS terms",
+      [tenant],
+    );
+    assert.deepEqual(issued.rows, [{ events: 3, terms: 1 }]);
+    console.log(
+      "PASS company license trial scheduling, independent approval, duplicate approval race, overlap and suspension",
+    );
     const next = await catalog("draft", {
       ...plan,
       planId: published.plan_id,
@@ -880,10 +969,16 @@ export async function verifyAuth(
     const adminSession = await login(adminData);
     assert.equal(adminSession.status, 200);
     const adminCookie = cookie(adminSession);
-    assert.deepEqual(
-      await (await request("context", { cookie: adminCookie })).json(),
-      { realm: "company", company: "alpha-travels", role: "ADMIN" },
-    );
+    const { license: adminLicense, ...adminContext } = await (
+      await request("context", { cookie: adminCookie })
+    ).json();
+    assert.deepEqual(adminContext, {
+      realm: "company",
+      company: "alpha-travels",
+      role: "ADMIN",
+    });
+    assert.equal(adminLicense.state, "SCHEDULED");
+    assert.equal(adminLicense.version, 3);
     assert.equal(
       (await request("companies", { cookie: adminCookie })).status,
       403,

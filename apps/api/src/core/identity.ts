@@ -259,8 +259,27 @@ export class IdentityService {
   }
 
   async context(access: string) {
-    const session = await this.session(access);
-    return { realm: session.realm, company: session.slug, role: session.role };
+    try {
+      const session = await this.session(access);
+      const context = {
+        realm: session.realm,
+        company: session.slug,
+        role: session.role,
+      };
+      if (session.realm !== "company") return context;
+      const result = await this.db().query(
+        "SELECT authority.session_license_facts($1) AS license",
+        [digest(access)],
+      );
+      const license = result.rows[0]?.license;
+      if (!license) throw new UnauthorizedException();
+      return { ...context, license };
+    } catch (error) {
+      if (error instanceof UnauthorizedException) throw error;
+      throw new ServiceUnavailableException(
+        "License authority is unavailable.",
+      );
+    }
   }
 
   async inTenant<T>(

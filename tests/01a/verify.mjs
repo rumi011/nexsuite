@@ -175,6 +175,17 @@ try {
             "utf8",
           ),
         );
+        for (const file of ["007_license_state", "008_company_license"]) {
+          await migrator.query(
+            await readFile(
+              new URL(
+                `../../infra/postgres/migrations/${file}.sql`,
+                import.meta.url,
+              ),
+              "utf8",
+            ),
+          );
+        }
         await migrator.query("RESET ROLE");
         const { verifyAuth } = await import("../01b/verify.mjs");
         await verifyAuth(

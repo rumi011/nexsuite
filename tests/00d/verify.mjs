@@ -188,6 +188,7 @@ try {
     await admin.query("CREATE EXTENSION btree_gist");
     for (const rel of [
       "../../infra/postgres/00b/schema.sql",
+      "../../infra/postgres/migrations/007_license_state.sql",
       "../../infra/postgres/00c/license.sql",
       "../../infra/postgres/00c/changes.sql",
       "../../infra/postgres/00d/outbox_identity.sql",

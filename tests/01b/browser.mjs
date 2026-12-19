@@ -340,6 +340,24 @@ export async function verifyBrowser(edge, origin, account, code, role) {
       );
       await screenshot("plan-version-saved");
 
+      await cdp("Page.navigate", { url: origin + "/licenses" });
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('h1')?.textContent === 'Company licenses' && document.querySelector('select')?.options.length > 1",
+        ),
+      );
+      await evaluate(`(() => {
+        const company = document.querySelector('select');
+        company.selectedIndex = 1;
+        company.dispatchEvent(new Event('change', {bubbles: true}));
+      })()`);
+      await waitFor(() =>
+        evaluate(
+          "Array.from(document.querySelectorAll('h2')).some(heading => heading.textContent === 'No license issued')",
+        ),
+      );
+      await screenshot("company-licenses");
+
       await cdp("Page.navigate", { url: origin + "/dashboard" });
       await waitFor(() =>
         evaluate(
@@ -347,6 +365,12 @@ export async function verifyBrowser(edge, origin, account, code, role) {
         ),
       );
     } else {
+      await cdp("Page.navigate", { url: origin + "/licenses" });
+      await waitFor(() =>
+        evaluate(
+          "location.pathname === '/dashboard' && document.querySelector('h1')?.textContent === 'Company overview'",
+        ),
+      );
       await cdp("Page.navigate", { url: origin + "/companies" });
       await waitFor(() =>
         evaluate(

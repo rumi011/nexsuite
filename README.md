@@ -89,4 +89,10 @@ corepack.cmd pnpm review:01b
 
 Open http://127.0.0.1:3112/login. Use the printed Super Admin fixture credentials and authenticator key, then open **Catalog and plans** from the Platform overview. Register a module and feature, select their available actions when drafting a plan version, and enter the applicable fee lines. The fixture also provisions a separate Plan Checker account in the Platform realm for approval, publication and retirement. Keep both sets of credentials private.
 
-Plan catalog changes are confined to the disposable review database. Publishing a plan makes its version available to future licensed workflows. Company assignments and billing belong to 01E.
+Plan catalog changes are confined to the disposable review database.
+
+### Company license review
+
+Use the same private review command with `NEX_REVIEW_PORT` set to `3113`, then sign in on http://127.0.0.1:3113/login. Register a company, then publish a plan version with a nonzero trial duration and an effective period that includes the desired company-local start date. From the Platform overview, open **Manage company licenses**, select the company, and request a trial. Sign out and use the independent Plan Checker account to approve it in the same company’s change list. Normal suspension and lifting use the same independent approval flow. A future trial is shown as Scheduled.
+
+The trial preview does not activate the onboarding company or enable business workflows. Paid activation, quota reservations, and invitations are unavailable.

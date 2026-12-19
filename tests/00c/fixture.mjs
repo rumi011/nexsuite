@@ -19,6 +19,15 @@ export const grants = [
 export async function setup(admin, a, b) {
   await admin.query("CREATE EXTENSION btree_gist");
   await admin.query("SET LOCAL ROLE migration_role");
+  await admin.query(
+    await readFile(
+      new URL(
+        "../../infra/postgres/migrations/007_license_state.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
   for (const name of ["license", "changes"])
     await admin.query(
       await readFile(

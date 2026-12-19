@@ -14,6 +14,7 @@ export type SessionContext = {
   realm: string;
   company: string | null;
   role: string | null;
+  license?: { state: string };
 };
 function WorkspaceShell({
   context,
@@ -183,6 +184,12 @@ function WorkspaceShell({
             }
           />
           {error && <Feedback error>{error}</Feedback>}
+          {context.license && (
+            <section className="ns-card" aria-label="License status">
+              <h2>License status</h2>
+              <p>{context.license.state}</p>
+            </section>
+          )}
           <div className="ns-grid">
             {context.realm === "platform" && context.role === "SUPER_ADMIN" && (
               <section className="ns-card">
@@ -204,6 +211,9 @@ function WorkspaceShell({
                 </p>
                 <Link href="/catalog" className="ns-button ns-secondary">
                   Open catalog and plans
+                </Link>
+                <Link href="/licenses" className="ns-button ns-secondary">
+                  Manage company licenses
                 </Link>
               </section>
             )}

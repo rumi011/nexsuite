@@ -53,14 +53,6 @@ CREATE TABLE change_request(id uuid PRIMARY KEY,tenant uuid REFERENCES company,e
  body jsonb NOT NULL,checker uuid REFERENCES platform_actor(id),CHECK(maker<>checker));
 CREATE TABLE change_audit(request uuid PRIMARY KEY REFERENCES change_request,tenant uuid NOT NULL,version int NOT NULL,prior jsonb NOT NULL,applied jsonb NOT NULL);
 CREATE TABLE change_outbox(request uuid PRIMARY KEY REFERENCES change_request,tenant uuid NOT NULL,version int NOT NULL,UNIQUE(tenant,version));
-CREATE FUNCTION license_state(at_time timestamptz,closing timestamptz,suspending timestamptz,
- term_start timestamptz,term_end timestamptz,grace timestamptz,cancelled boolean,trial boolean,
- host_end timestamptz,has_future boolean) RETURNS text LANGUAGE sql IMMUTABLE AS $$
- SELECT CASE WHEN at_time>=closing THEN 'CLOSED' WHEN at_time>=suspending THEN 'SUSPENDED'
- WHEN term_start IS NULL OR at_time<term_start THEN CASE WHEN has_future THEN 'SCHEDULED' ELSE 'PENDING' END
- WHEN at_time>=host_end THEN 'EXPIRED'
- WHEN term_end IS NULL OR at_time<term_end THEN CASE WHEN trial THEN 'TRIAL' ELSE 'ACTIVE' END
- WHEN NOT cancelled AND at_time<grace THEN 'GRACE' ELSE 'EXPIRED' END $$;
 -- Both current-term and next-transition lookups use this ordered tenant index.
 CREATE INDEX term_tenant_starts ON term(tenant,starts);
 CREATE FUNCTION facts(action_code text,record_id uuid) RETURNS jsonb
