@@ -5,11 +5,12 @@ import transactions from "../../apps/api/dist/core/tenant-transaction.js";
 const { IdentityService } = runtime;
 const { runTenantTransaction } = transactions;
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import primitives from "../../apps/api/dist/core/auth-crypto.js";
 
 export async function verifyAuth(
@@ -20,6 +21,7 @@ export async function verifyAuth(
   runtimePassword,
   otherTenant,
   platformPassword,
+  outboxPasswords,
 ) {
   await pool.query("UPDATE authority.company SET status='ACTIVE' WHERE id=$1", [
     tenant,
@@ -170,10 +172,11 @@ export async function verifyAuth(
   }
   const request = (
     path,
-    { method = "GET", body, cookie = "", requestOrigin = origin } = {},
+    { method = "GET", body, cookie = "", requestOrigin = origin, signal } = {},
   ) =>
     fetch("http://127.0.0.1:" + port + "/api/v1/auth/" + path, {
       method,
+      signal,
       headers: {
         origin: requestOrigin,
         cookie,
@@ -186,7 +189,70 @@ export async function verifyAuth(
       .getSetCookie()
       .map((value) => value.split(";")[0])
       .join("; ");
+  let worker;
+  const redisName = "nexsuite-license-queue-" + randomUUID().slice(0, 8);
+  const redisPassword = randomBytes(32).toString("hex");
+  const dockerQueue = (...args) =>
+    execFileSync("docker", args, {
+      encoding: "utf8",
+      windowsHide: true,
+      env: { ...process.env, REDISCLI_AUTH: redisPassword },
+    }).trim();
+  let redisStarted = false;
   try {
+    dockerQueue(
+      "run",
+      "-d",
+      "--rm",
+      "--name",
+      redisName,
+      "--memory",
+      "128m",
+      "-p",
+      "127.0.0.1::6379",
+      "-e",
+      "REDISCLI_AUTH",
+      "redis:7.4.8-alpine",
+      "sh",
+      "-c",
+      'umask 077; printf "requirepass %s\n" "$REDISCLI_AUTH" >/tmp/redis.conf; chown redis:redis /tmp/redis.conf; exec docker-entrypoint.sh redis-server /tmp/redis.conf --maxmemory 64mb --maxmemory-policy noeviction --appendonly yes --save ""',
+    );
+    redisStarted = true;
+    const redisPort = dockerQueue("port", redisName, "6379/tcp")
+      .split(":")
+      .at(-1);
+    const scopedDatabase = (role, password) => {
+      const scoped = new URL(url);
+      scoped.username = role;
+      scoped.password = password;
+      return scoped.href;
+    };
+    worker = spawn(
+      process.execPath,
+      [
+        fileURLToPath(
+          new URL("../../apps/worker/dist/main.js", import.meta.url),
+        ),
+      ],
+      {
+        stdio: "ignore",
+        windowsHide: true,
+        env: {
+          ...process.env,
+          WORKER_PORT: String(await freePort()),
+          NEX_OUTBOX_DATABASE_URL: scopedDatabase(
+            "outbox_dispatcher",
+            outboxPasswords.dispatcher,
+          ),
+          NEX_TENANT_WORKER_DATABASE_URL: scopedDatabase(
+            "tenant_worker",
+            outboxPasswords.worker,
+          ),
+          NEX_REDIS_QUEUE_URL:
+            "redis://:" + redisPassword + "@127.0.0.1:" + redisPort,
+        },
+      },
+    );
     let ready = false;
     for (let i = 0; i < 60; i++) {
       try {
@@ -517,6 +583,17 @@ export async function verifyAuth(
     const requiredGrants = Object.fromEntries(
       plans.features.filter((x) => x.mandatory).map((x) => [x.code, x.actions]),
     );
+    assert.equal(
+      (
+        await catalog("feature", {
+          code: "core-administration.license-summary",
+          module: "core-administration",
+          name: "Company license summary",
+          actions: ["View"],
+        })
+      ).status,
+      201,
+    );
     const plan = {
       name: "Local review plan",
       term: "MONTHLY",
@@ -530,7 +607,11 @@ export async function verifyAuth(
       storageMb: 1024,
       maintenanceIncluded: true,
       modules: [...requiredModules, "travel"],
-      grants: { ...requiredGrants, "travel.packages": ["View"] },
+      grants: {
+        ...requiredGrants,
+        "travel.packages": ["View"],
+        "core-administration.license-summary": ["View"],
+      },
       fees: [
         {
           kind: "SUBSCRIPTION",
@@ -705,6 +786,78 @@ export async function verifyAuth(
       [tenant],
     );
     assert.deepEqual(issued.rows, [{ events: 3, terms: 1 }]);
+    const emergency = {
+      ...suspend,
+      operation: "EMERGENCY",
+      version: 3,
+      id: randomUUID(),
+    };
+    assert.equal((await license(emergency)).status, 401);
+    const { step } = (
+      await pool.query(
+        "SELECT floor(extract(epoch FROM clock_timestamp())/30)::int AS step",
+      )
+    ).rows[0];
+    const emergencyCode = primitives.totp(factorSecret, step + 1);
+    assert.equal(
+      (await license({ ...emergency, code: emergencyCode })).status,
+      201,
+    );
+    assert.equal(
+      (await license({ ...emergency, code: emergencyCode })).status,
+      401,
+    );
+    assert.equal((await facts()).facts.state, "SUSPENDED");
+    const emergencyReview = {
+      ...approveTrial,
+      id: emergency.id,
+      operation: "REVIEW_EMERGENCY",
+      confirmed: false,
+    };
+    const deadline = (
+      await pool.query(
+        "SELECT extract(epoch FROM review_due_at-suspended_at)::int AS seconds FROM authority.emergency_license_review WHERE id=$1",
+        [emergency.id],
+      )
+    ).rows[0];
+    assert.equal(deadline.seconds, 86_400);
+    assert.equal((await license(emergencyReview)).status, 403);
+    const emergencyLift = { ...lift, version: 4, id: randomUUID() };
+    assert.equal((await license(emergencyLift)).status, 201);
+    assert.equal(
+      (await license({ ...approveTrial, id: emergencyLift.id }, checkerCookie))
+        .status,
+      400,
+    );
+    assert.equal((await license(emergencyReview, checkerCookie)).status, 201);
+    assert.equal((await facts()).facts.state, "SUSPENDED");
+    assert.equal(
+      (await license({ ...approveTrial, id: emergencyLift.id }, checkerCookie))
+        .status,
+      400,
+    );
+    const savedTerm = (
+      await pool.query(
+        "SELECT starts_at,ends_at,grace_ends_at FROM authority.license_term WHERE company_id=$1",
+        [tenant],
+      )
+    ).rows[0];
+    await pool.query(
+      "UPDATE authority.license_term SET starts_at=clock_timestamp()-interval '1 day',ends_at=clock_timestamp()+interval '1 day',grace_ends_at=clock_timestamp()+interval '2 days' WHERE company_id=$1",
+      [tenant],
+    );
+    assert.equal(
+      (await license({ ...approveTrial, id: emergencyLift.id }, checkerCookie))
+        .status,
+      201,
+    );
+    await pool.query(
+      "UPDATE authority.license_term SET starts_at=$2,ends_at=$3,grace_ends_at=$4 WHERE company_id=$1",
+      [tenant, savedTerm.starts_at, savedTerm.ends_at, savedTerm.grace_ends_at],
+    );
+    console.log(
+      "PASS emergency TOTP replay denial, independent review and separate lift",
+    );
     console.log(
       "PASS company license trial scheduling, independent approval, duplicate approval race, overlap and suspension",
     );
@@ -978,7 +1131,127 @@ export async function verifyAuth(
       role: "ADMIN",
     });
     assert.equal(adminLicense.state, "SCHEDULED");
-    assert.equal(adminLicense.version, 3);
+    assert.equal(adminLicense.version, 5);
+    assert.equal(
+      (await request("license-events", { cookie: platformCookie })).status,
+      401,
+    );
+    const stream = await request("license-events", {
+      cookie: adminCookie,
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert.equal(stream.status, 200);
+    assert.match(stream.headers.get("content-type"), /text\/event-stream/);
+    const reader = stream.body.getReader();
+    try {
+      let messages = "";
+      do {
+        const chunk = await reader.read();
+        assert.equal(chunk.done, false);
+        messages += Buffer.from(chunk.value).toString();
+      } while (!messages.includes('"version":5'));
+    } finally {
+      await reader.cancel();
+    }
+    const delivered = await pool.query(
+      "SELECT count(*)::int AS count FROM authority.license_outbox WHERE company_id=$1 AND delivered_at IS NOT NULL",
+      [tenant],
+    );
+    assert.equal(delivered.rows[0].count, 5);
+    const scopedToken = primitives.opaqueToken();
+    await pool.query(
+      `WITH original AS (
+        SELECT credential_id,company_user_id FROM identity.session WHERE digest=$1
+      ), membership AS (
+        INSERT INTO identity.membership(tenant_id,user_id,login,status)
+        SELECT $2,company_user_id,'other-tenant-refresh','ACTIVE' FROM original
+        RETURNING id,user_id
+      )
+      INSERT INTO identity.session(credential_id,company_user_id,membership_id,digest,idle_expires_at,absolute_expires_at,mfa_verified_at)
+      SELECT credential_id,user_id,membership.id,$3,clock_timestamp()+interval '5 minutes',
+        clock_timestamp()+interval '10 minutes',clock_timestamp() FROM original CROSS JOIN membership`,
+      [
+        primitives.digest(adminCookie.match(/nex_access=([A-Za-z0-9_-]+)/)[1]),
+        otherTenant,
+        primitives.digest(scopedToken),
+      ],
+    );
+    const scopedStream = await request("license-events", {
+      cookie: "nex_access=" + scopedToken,
+      signal: AbortSignal.timeout(10_000),
+    });
+    const scopedReader = scopedStream.body.getReader();
+    try {
+      let scopedMessages = "";
+      do {
+        const chunk = await scopedReader.read();
+        assert.equal(chunk.done, false);
+        scopedMessages += Buffer.from(chunk.value).toString();
+      } while (!scopedMessages.includes('"version":0'));
+      assert.doesNotMatch(scopedMessages, /"version":5/);
+      await pool.query(
+        "UPDATE identity.session SET revoked_at=clock_timestamp() WHERE digest=$1",
+        [primitives.digest(scopedToken)],
+      );
+      assert.equal((await scopedReader.read()).done, true);
+    } finally {
+      await scopedReader.cancel();
+    }
+    const dispatcher = runtimePool.createRolePool({
+      ...base,
+      user: "outbox_dispatcher",
+      password: outboxPasswords.dispatcher,
+    });
+    try {
+      await assert.rejects(
+        dispatcher.query("SELECT * FROM authority.license_outbox"),
+        { code: "42501" },
+      );
+      await assert.rejects(
+        dispatcher.query("SELECT authority.deliver_license_event($1,5)", [
+          tenant,
+        ]),
+        { code: "42501" },
+      );
+    } finally {
+      await dispatcher.end();
+    }
+    console.log(
+      "PASS PostgreSQL outbox, scoped BullMQ delivery and authenticated company refresh event",
+    );
+    const summary = () => request("license-summary", { cookie: adminCookie });
+    assert.equal((await summary()).status, 403);
+    // Shift only the isolated fixture term so that live PostgreSQL time is
+    // inside the trial, without sleeping until the scheduled UAT date.
+    await pool.query(
+      "UPDATE authority.license_term SET starts_at=clock_timestamp()-interval '1 day',ends_at=clock_timestamp()+interval '1 day',grace_ends_at=clock_timestamp()+interval '2 days' WHERE company_id=$1",
+      [tenant],
+    );
+    const deniedSummary = await summary();
+    assert.equal(deniedSummary.status, 403);
+    assert.equal((await deniedSummary.json()).code, "FORBIDDEN_ACTION");
+    await pool.query(
+      `INSERT INTO authority.member_action_grant(membership_id,feature,action,allowed)
+       SELECT membership_id,'core-administration.license-summary','View',true
+       FROM identity.session WHERE digest=$1`,
+      [primitives.digest(adminCookie.match(/nex_access=([A-Za-z0-9_-]+)/)[1])],
+    );
+    assert.equal((await summary()).status, 200);
+    assert.equal(
+      (await (await request("context", { cookie: adminCookie })).json())
+        .licenseSummary,
+      true,
+    );
+    await pool.query("UPDATE authority.member_action_grant SET allowed=false");
+    assert.equal((await summary()).status, 403);
+    assert.equal(
+      (await (await request("context", { cookie: adminCookie })).json())
+        .licenseSummary,
+      undefined,
+    );
+    console.log(
+      "PASS company action and navigation use the live term, entitlement and explicit permission",
+    );
     assert.equal(
       (await request("companies", { cookie: adminCookie })).status,
       403,
@@ -1022,5 +1295,7 @@ export async function verifyAuth(
     );
   } finally {
     child.kill();
+    worker?.kill();
+    if (redisStarted) dockerQueue("stop", redisName);
   }
 }

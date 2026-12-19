@@ -169,7 +169,7 @@ export function WorkspaceLink({
   item,
   onClick,
 }: {
-  item: (typeof workspaceLinks)[number];
+  item: { href: string; label: string; icon: string };
   onClick?: () => void;
 }) {
   return (

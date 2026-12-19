@@ -85,6 +85,19 @@ importers:
       '@nexsuite/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      bullmq:
+        specifier: 6.7.15
+        version: 6.7.15(ioredis@5.10.0)(pg@8.23.1)
+      ioredis:
+        specifier: 5.10.0
+        version: 5.10.0
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
 
   packages/contracts: {}
 

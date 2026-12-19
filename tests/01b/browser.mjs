@@ -60,13 +60,21 @@ export async function startReview(apiPort, port) {
         headers: incoming.headers,
       },
       (res) => {
+        if (response.destroyed) {
+          res.destroy();
+          return;
+        }
         response.writeHead(res.statusCode, res.headers);
+        res.on("error", () => response.destroy());
         res.pipe(response);
       },
     );
     upstream.on("error", () => {
-      response.writeHead(502).end();
+      if (response.destroyed) return;
+      if (response.headersSent) response.destroy();
+      else response.writeHead(502).end();
     });
+    response.on("close", () => upstream.destroy());
     incoming.pipe(upstream);
   });
   try {
@@ -357,6 +365,19 @@ export async function verifyBrowser(edge, origin, account, code, role) {
         ),
       );
       await screenshot("company-licenses");
+      await evaluate(`(() => {
+        const operation = Array.from(document.querySelectorAll('select')).find(
+          (select) => Array.from(select.options).some((option) => option.value === 'EMERGENCY'),
+        );
+        operation.value = 'EMERGENCY';
+        operation.dispatchEvent(new Event('change', {bubbles: true}));
+      })()`);
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('input[autocomplete=one-time-code]')?.required === true",
+        ),
+      );
+      await screenshot("emergency-license-review");
 
       await cdp("Page.navigate", { url: origin + "/dashboard" });
       await waitFor(() =>

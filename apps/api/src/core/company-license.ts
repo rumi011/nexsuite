@@ -11,6 +11,7 @@ import {
 } from "@nestjs/common";
 import { digest } from "./auth-crypto";
 import { CompanyRegistry } from "./company-registry";
+import { IdentityService } from "./identity";
 
 function uuid(value: unknown) {
   if (
@@ -38,6 +39,7 @@ function date(value: unknown) {
 export class CompanyLicenseController {
   constructor(
     @Inject(CompanyRegistry) private readonly registry: CompanyRegistry,
+    @Inject(IdentityService) private readonly identity: IdentityService,
   ) {}
 
   private token(cookie?: string) {
@@ -54,7 +56,7 @@ export class CompanyLicenseController {
     @Query("company") company: unknown,
   ) {
     const result = await this.registry.query(
-      "SELECT authority.license_overview($1,$2) AS value",
+      "SELECT authority.license_overview($1,$2) || jsonb_build_object('emergencies',authority.emergency_reviews($1,$2)) AS value",
       [this.token(cookie), uuid(company)],
     );
     return result.rows[0].value;
@@ -76,10 +78,13 @@ export class CompanyLicenseController {
       operation !== "TRIAL" &&
       operation !== "SUSPEND" &&
       operation !== "LIFT" &&
-      operation !== "APPROVE"
+      operation !== "APPROVE" &&
+      operation !== "EMERGENCY" &&
+      operation !== "REVIEW_EMERGENCY"
     )
       throw new BadRequestException("Choose a license operation.");
-    const proposing = operation !== "APPROVE";
+    const proposing =
+      operation !== "APPROVE" && operation !== "REVIEW_EMERGENCY";
     if (
       proposing &&
       (typeof version !== "number" ||
@@ -93,6 +98,24 @@ export class CompanyLicenseController {
       throw new BadRequestException(
         "Provide the expected version and a reason.",
       );
+    if (operation === "EMERGENCY")
+      return this.identity.emergencySuspend(
+        this.token(cookie),
+        uuid(body.company),
+        uuid(body.id),
+        Number(version),
+        String(reason).trim(),
+        body.code,
+      );
+    if (operation === "REVIEW_EMERGENCY") {
+      if (typeof body.confirmed !== "boolean")
+        throw new BadRequestException("Choose a review outcome.");
+      await this.registry.query(
+        "SELECT authority.review_emergency($1,$2,$3,$4)",
+        [this.token(cookie), uuid(body.company), uuid(body.id), body.confirmed],
+      );
+      return { reviewed: true };
+    }
     const result = await this.registry.query(
       "SELECT authority.license_command($1,$2,$3,$4,$5,$6,$7,$8) AS version",
       [

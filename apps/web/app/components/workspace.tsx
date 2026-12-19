@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Brand,
   ConfirmDialog,
@@ -14,7 +15,13 @@ export type SessionContext = {
   realm: string;
   company: string | null;
   role: string | null;
-  license?: { state: string };
+  license?: {
+    state: string;
+    endsAt?: string | null;
+    nextStart?: string | null;
+    graceEndsAt?: string | null;
+  };
+  licenseSummary?: boolean;
 };
 function WorkspaceShell({
   context,
@@ -33,6 +40,32 @@ function WorkspaceShell({
     [drawer, setDrawer] = useState(false),
     [query, setQuery] = useState(""),
     [searching, setSearching] = useState(false);
+  const router = useRouter();
+  const { endsAt, nextStart, graceEndsAt } = context.license ?? {};
+  useEffect(() => {
+    if (context.realm !== "company") return;
+    const refresh = () => router.refresh();
+    const events = new EventSource("/api/v1/auth/license-events");
+    events.addEventListener("license-refresh", refresh);
+    window.addEventListener("focus", refresh);
+    const now = Date.now();
+    const boundary = Math.min(
+      ...[endsAt, nextStart, graceEndsAt]
+        .map((value) => (value ? Date.parse(value) : Infinity))
+        .filter((instant) => instant > now),
+    );
+    const timeout = Number.isFinite(boundary)
+      ? window.setTimeout(
+          refresh,
+          Math.min(boundary - now + 250, 2_147_483_647),
+        )
+      : undefined;
+    return () => {
+      events.close();
+      window.removeEventListener("focus", refresh);
+      if (timeout !== undefined) window.clearTimeout(timeout);
+    };
+  }, [context.realm, endsAt, nextStart, graceEndsAt, router]);
   const role =
     context.role === "SUPER_ADMIN"
       ? "Super Admin"
@@ -43,7 +76,18 @@ function WorkspaceShell({
         : context.realm === "company"
           ? "Company User"
           : "Platform User";
-  const matches = workspaceLinks.filter((link) =>
+  const links = context.licenseSummary
+    ? [
+        ...workspaceLinks,
+        {
+          group: "Company",
+          label: "License details",
+          href: "/license-details",
+          icon: "◇",
+        },
+      ]
+    : workspaceLinks;
+  const matches = links.filter((link) =>
     link.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
@@ -78,7 +122,7 @@ function WorkspaceShell({
           <Brand />
         </div>
         <nav aria-label="Workspace navigation">
-          {workspaceLinks.map((item) => (
+          {links.map((item) => (
             <div key={item.href} className="ns-nav-group">
               <p>{item.group}</p>
               <div className={item.href === "#overview" ? "ns-current" : ""}>

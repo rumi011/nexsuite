@@ -40,3 +40,9 @@ SRS 3.46.1 registry and pending onboarding passed for the accepted 01C scope. SR
 The local 01C verification gate and Product Owner UAT passed. See [01C verification](../evidence/01C/verification.md).
 
 The local 01D verification gate passed. See [01D verification](../evidence/01D/verification.md). Company license issuance, live entitlements and subscription billing remain in 01E, which requires separate Product Owner approval.
+
+### Approved 01E split
+
+01E.1 covers trial issuance, live license and action checks, entitlement-aware navigation, committed refresh hints, and D09 emergency suspension and independent review. Tenant business workflows continue to require their own scope and delegated permission controls; this checkpoint does not provision company action grants.
+
+The Product Owner deferred paid activation and renewal to 01E.2. SRS 3.48.2–3.48.3 and 3.49.3 require an authoritative verified receipt or approved-credit record before paid issuance, perpetual activation or renewal. A manually entered reference does not satisfy this dependency. Billing, quota reservations and company invitations remain outside 01E.1. See [01E.1 evidence](../evidence/01E.1/verification.md).

@@ -175,7 +175,13 @@ try {
             "utf8",
           ),
         );
-        for (const file of ["007_license_state", "008_company_license"]) {
+        for (const file of [
+          "007_license_state",
+          "008_company_license",
+          "009_emergency_license_review",
+          "010_action_authority",
+          "011_license_outbox_delivery",
+        ]) {
           await migrator.query(
             await readFile(
               new URL(
@@ -196,6 +202,10 @@ try {
           passwords.tenant_runtime,
           b.tenantId,
           passwords.platform_service,
+          {
+            dispatcher: passwords.outbox_dispatcher,
+            worker: passwords.tenant_worker,
+          },
         );
       }
     } finally {

@@ -8,6 +8,12 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
-    "@nexsuite/contracts": "workspace:*"
+    "@nexsuite/contracts": "workspace:*",
+    "bullmq": "6.7.15",
+    "ioredis": "5.10.0",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
   }
 }

@@ -3,16 +3,31 @@ import { runTenantTransaction } from "./tenant-transaction";
 import {
   Body,
   Controller,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Get,
+  Header,
   Headers,
   HttpCode,
   Inject,
   Post,
   Res,
+  Sse,
   ServiceUnavailableException,
   UnauthorizedException,
 } from "@nestjs/common";
 import { Pool, type PoolClient } from "pg";
+import {
+  defer,
+  exhaustMap,
+  filter,
+  finalize,
+  map,
+  takeUntil,
+  takeWhile,
+  timer,
+} from "rxjs";
 import {
   digest,
   hashPassword,
@@ -39,6 +54,7 @@ export class IdentityService {
   private readonly pool: Pool | undefined;
   private readonly key: Buffer | undefined;
   private dummy?: Promise<string>;
+  private licenseStreams = 0;
   constructor() {
     const url = process.env.NEX_IDENTITY_DATABASE_URL;
     const key = process.env.NEX_MFA_KEY;
@@ -273,13 +289,80 @@ export class IdentityService {
       );
       const license = result.rows[0]?.license;
       if (!license) throw new UnauthorizedException();
-      return { ...context, license };
+      const decision = await this.licenseSummaryDecision(access);
+      return decision?.denial === null
+        ? { ...context, license, licenseSummary: true }
+        : { ...context, license };
     } catch (error) {
       if (error instanceof UnauthorizedException) throw error;
       throw new ServiceUnavailableException(
         "License authority is unavailable.",
       );
     }
+  }
+
+  private async licenseSummaryDecision(access: string) {
+    try {
+      const result = await this.db().query(
+        "SELECT authority.session_license_action($1,'core-administration','core-administration.license-summary','View') AS decision",
+        [digest(access)],
+      );
+      return result.rows[0]?.decision;
+    } catch {
+      throw new ServiceUnavailableException(
+        "License authority is unavailable.",
+      );
+    }
+  }
+
+  async licensedSummary(access: string) {
+    const decision = await this.licenseSummaryDecision(access);
+    if (!decision) throw new UnauthorizedException();
+    if (decision.denial !== null)
+      throw new ForbiddenException({ code: decision.denial });
+    return decision.facts;
+  }
+
+  async licenseEvents(access: string) {
+    const token = digest(access);
+    const readVersion = async () => {
+      const result = await this.db().query<{ version: number | null }>(
+        "SELECT authority.session_license_event($1) AS version",
+        [token],
+      );
+      return result.rows[0]?.version ?? null;
+    };
+    if (this.licenseStreams >= 128) throw new ServiceUnavailableException();
+    let initial: number | null;
+    try {
+      initial = await readVersion();
+    } catch {
+      throw new ServiceUnavailableException(
+        "License authority is unavailable.",
+      );
+    }
+    if (initial === null) throw new UnauthorizedException();
+    return defer(() => {
+      if (this.licenseStreams >= 128) throw new ServiceUnavailableException();
+      this.licenseStreams++;
+      let lastVersion: number | null = null;
+      return timer(0, 3000).pipe(
+        exhaustMap(() => readVersion().catch(() => null)),
+        takeWhile((version) => version !== null),
+        map((version, index) => {
+          if (version !== lastVersion) {
+            lastVersion = version;
+            return { type: "license-refresh", data: { version } };
+          }
+          return index % 5 === 0 ? { type: "heartbeat", data: {} } : null;
+        }),
+        filter((event) => event !== null),
+        takeUntil(timer(300_000)),
+        finalize(() => {
+          this.licenseStreams--;
+        }),
+      );
+    });
   }
 
   async inTenant<T>(
@@ -295,6 +378,73 @@ export class IdentityService {
       { tenantId: session.tenant_id, sessionToken: access },
       work,
     );
+  }
+
+  async emergencySuspend(
+    token: Buffer,
+    company: string,
+    request: string,
+    version: number,
+    reason: string,
+    code: unknown,
+  ) {
+    if (typeof code !== "string" || !/^\d{6}$/.test(code))
+      throw new UnauthorizedException();
+    await this.rateLimit(digest("emergency:" + token.toString("hex")), 5);
+    try {
+      return await this.transaction(async (db) => {
+        const factor = (
+          await db.query(
+            `SELECT m.credential_id,m.encrypted_secret,m.last_counter,
+            extract(epoch FROM clock_timestamp()) AS seconds
+          FROM identity.session s JOIN identity.mfa m ON m.credential_id=s.credential_id
+          WHERE s.digest=$1 AND authority.verify_onboarding_admin($1) IS NOT NULL
+          FOR UPDATE OF m`,
+            [token],
+          )
+        ).rows[0];
+        const counter =
+          factor && this.key
+            ? verifyTotp(
+                openMfa(
+                  factor.encrypted_secret,
+                  this.key,
+                  factor.credential_id,
+                ),
+                code,
+                Number(factor.seconds),
+                Number(factor.last_counter),
+              )
+            : null;
+        if (counter === null) throw new UnauthorizedException();
+        await db.query(
+          "UPDATE identity.mfa SET last_counter=$2 WHERE credential_id=$1",
+          [factor.credential_id, counter],
+        );
+        return (
+          await db.query(
+            "SELECT authority.emergency_suspend($1,$2,$3,$4,$5) AS version",
+            [token, company, request, version, reason],
+          )
+        ).rows[0];
+      });
+    } catch (error) {
+      if (error instanceof UnauthorizedException) throw error;
+      const state =
+        error instanceof Error && "code" in error ? error.code : null;
+      if (state === "42501") throw new ForbiddenException();
+      if (state === "23505")
+        throw new ConflictException(
+          "The license version or request conflicts.",
+        );
+      if (state === "23514")
+        throw new BadRequestException(
+          "This company cannot be emergency suspended.",
+        );
+      throw new ServiceUnavailableException(
+        "License authority is unavailable.",
+      );
+    }
   }
 
   private checkedPassword(value: unknown) {
@@ -597,8 +747,18 @@ export class AuthController {
     );
   }
   @Get("context")
+  @Header("Cache-Control", "private, no-store")
   context(@Headers("cookie") cookie: string | undefined) {
     return this.identity.context(this.token(cookie, "nex_access"));
+  }
+  @Get("license-summary")
+  @Header("Cache-Control", "private, no-store")
+  licenseSummary(@Headers("cookie") cookie: string | undefined) {
+    return this.identity.licensedSummary(this.token(cookie, "nex_access"));
+  }
+  @Sse("license-events")
+  licenseEvents(@Headers("cookie") cookie: string | undefined) {
+    return this.identity.licenseEvents(this.token(cookie, "nex_access"));
   }
   @Post("refresh")
   @HttpCode(200)

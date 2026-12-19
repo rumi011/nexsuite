@@ -18,7 +18,7 @@ type Plan = {
   trial_days: number;
   status: string;
 };
-type Operation = "TRIAL" | "SUSPEND" | "LIFT";
+type Operation = "TRIAL" | "SUSPEND" | "LIFT" | "EMERGENCY";
 type Overview = {
   facts: {
     reference: string | null;
@@ -34,11 +34,21 @@ type Overview = {
     approved_at: string | null;
     independent: boolean;
   }[];
+  emergencies: {
+    id: string;
+    reason: string;
+    review_due_at: string;
+    reviewed_at: string | null;
+    confirmed: boolean | null;
+    independent: boolean;
+    overdue: boolean;
+  }[];
 };
 const operations: Record<Operation, string> = {
   TRIAL: "Issue trial",
   SUSPEND: "Suspend access",
   LIFT: "Lift suspension",
+  EMERGENCY: "Emergency suspension",
 };
 const base = "/api/v1/auth/";
 
@@ -104,10 +114,25 @@ export function LicenseView() {
     return () => cancel.abort();
   }, [company, revision]);
 
+  useEffect(() => {
+    const deadline = Math.min(
+      ...(overview?.emergencies ?? [])
+        .filter((item) => !item.reviewed_at && !item.overdue)
+        .map((item) => Date.parse(item.review_due_at)),
+    );
+    if (!Number.isFinite(deadline)) return;
+    const timer = window.setTimeout(
+      () => setRevision((value) => value + 1),
+      Math.max(1000, deadline - Date.now() + 250),
+    );
+    return () => window.clearTimeout(timer);
+  }, [overview]);
+
   async function send(
     id: string,
-    action: "APPROVE" | Operation,
+    action: "APPROVE" | "REVIEW_EMERGENCY" | Operation,
     form?: FormData,
+    confirmed?: boolean,
   ) {
     setSaving(true);
     setError("");
@@ -124,6 +149,8 @@ export function LicenseView() {
           reason: form?.get("reason"),
           plan: form?.get("plan"),
           startsOn: form?.get("start"),
+          code: form?.get("code"),
+          confirmed,
         }),
       });
       if (!response.ok) {
@@ -135,9 +162,13 @@ export function LicenseView() {
         );
       }
       setNotice(
-        action === "APPROVE"
-          ? "Change approved."
-          : "Request submitted for independent approval.",
+        action === "EMERGENCY"
+          ? "Access suspended. Independent review is due within 24 hours."
+          : action === "REVIEW_EMERGENCY"
+            ? "Review recorded. Suspension remains in effect."
+            : action === "APPROVE"
+              ? "Change approved."
+              : "Request submitted for independent approval.",
       );
     } catch (failure) {
       setError(
@@ -262,8 +293,75 @@ export function LicenseView() {
             <Field label="Reason">
               <textarea name="reason" required maxLength={500} />
             </Field>
-            <Button disabled={saving}>Request approval</Button>
+            {operation === "EMERGENCY" && (
+              <Field label="Fresh authenticator code">
+                <input
+                  name="code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  required
+                />
+              </Field>
+            )}
+            <Button disabled={saving}>
+              {operation === "EMERGENCY"
+                ? "Suspend immediately"
+                : "Request approval"}
+            </Button>
           </form>
+        </section>
+      )}
+      {overview && overview.emergencies.length > 0 && (
+        <section className="ns-card">
+          <h2>Emergency reviews</h2>
+          <ul>
+            {overview.emergencies.map((item) => (
+              <li key={item.id}>
+                <p>{item.reason}</p>
+                <p>
+                  Review due {new Date(item.review_due_at).toLocaleString()}
+                </p>
+                {item.overdue && (
+                  <Feedback error>Independent review deadline missed.</Feedback>
+                )}
+                {item.reviewed_at ? (
+                  <p>{item.confirmed ? "Confirmed" : "Rejected"}</p>
+                ) : (
+                  item.independent && (
+                    <>
+                      <Button
+                        disabled={saving}
+                        onClick={() =>
+                          void send(
+                            item.id,
+                            "REVIEW_EMERGENCY",
+                            undefined,
+                            true,
+                          )
+                        }
+                      >
+                        Confirm
+                      </Button>
+                      <Button
+                        disabled={saving}
+                        onClick={() =>
+                          void send(
+                            item.id,
+                            "REVIEW_EMERGENCY",
+                            undefined,
+                            false,
+                          )
+                        }
+                      >
+                        Reject
+                      </Button>
+                    </>
+                  )
+                )}
+              </li>
+            ))}
+          </ul>
         </section>
       )}
       {overview && overview.changes.length > 0 && (
