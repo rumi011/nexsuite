@@ -166,6 +166,15 @@ try {
             "utf8",
           ),
         );
+        await migrator.query(
+          await readFile(
+            new URL(
+              "../../infra/postgres/migrations/006_catalog_and_plans.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          ),
+        );
         await migrator.query("RESET ROLE");
         const { verifyAuth } = await import("../01b/verify.mjs");
         await verifyAuth(

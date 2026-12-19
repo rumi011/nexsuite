@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { CatalogController } from "./core/catalog";
 import { CompanyController, CompanyRegistry } from "./core/company-registry";
 import { AuthController, IdentityService } from "./core/identity";
 import { loadAppConfig } from "./core/config";
@@ -37,7 +38,12 @@ class HealthController {
   }
 }
 @Module({
-  controllers: [HealthController, AuthController, CompanyController],
+  controllers: [
+    HealthController,
+    AuthController,
+    CompanyController,
+    CatalogController,
+  ],
   providers: [IdentityService, CompanyRegistry],
 })
 class AppModule {}

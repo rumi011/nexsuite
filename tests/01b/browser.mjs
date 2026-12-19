@@ -262,6 +262,84 @@ export async function verifyBrowser(edge, origin, account, code, role) {
         ),
       );
       await screenshot("company-registry-saved");
+      await cdp("Page.navigate", { url: origin + "/catalog" });
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('h1')?.textContent === 'Catalog and plans' && document.querySelector('input[name=code]') !== null",
+        ),
+      );
+      await evaluate(`(() => {
+        document.querySelector('input[name=code]').value='browser-travel';
+        document.querySelector('input[name=name]').value='Browser Travel';
+        document.querySelector('select[name=category]').value='VERTICAL';
+        document.querySelector('.ns-registry-form').requestSubmit();
+      })()`);
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('.ns-table')?.textContent.includes('Browser Travel')",
+        ),
+      );
+      await screenshot("catalog");
+      await evaluate(`(() => {
+        const select=Array.from(document.querySelectorAll('select')).find(s=>Array.from(s.options).some(o=>o.value==='draft'));
+        select.value='draft';
+        select.dispatchEvent(new Event('change',{bubbles:true}));
+      })()`);
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('input[name=effectiveFrom]') !== null",
+        ),
+      );
+      await screenshot("plan-version");
+
+      await evaluate(`(() => {
+        const choose=Array.from(document.querySelectorAll('select')).find(s=>Array.from(s.options).some(o=>o.value==='feature'));
+        choose.value="feature";
+        choose.dispatchEvent(new Event("change",{bubbles:true}));
+      })()`);
+      await waitFor(() =>
+        evaluate("document.querySelector('select[name=module]') !== null"),
+      );
+      await evaluate(`(() => {
+        const form=document.querySelector('.ns-registry-form');
+        form.elements.code.value='browser-travel.overview';
+        form.elements.name.value='Browser travel overview';
+        form.elements.module.value='browser-travel';
+        form.querySelector('input[name=actions][value=View]').click();
+        form.requestSubmit();
+      })()`);
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('.ns-table')?.textContent.includes('browser-travel.overview')",
+        ),
+      );
+      await evaluate(`(() => {
+        const choose=Array.from(document.querySelectorAll('select')).find(s=>Array.from(s.options).some(o=>o.value==='draft'));
+        choose.value="draft";
+        choose.dispatchEvent(new Event("change",{bubbles:true}));
+      })()`);
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('input[name=effectiveFrom]') !== null",
+        ),
+      );
+      await evaluate(`(() => {
+        const form=document.querySelector('.ns-registry-form');
+        form.elements.name.value='Browser draft plan';
+        form.elements.effectiveFrom.value='2032-01-01';
+        form.elements.effectiveTo.value='2032-12-31';
+        form.elements.amount0.value='19.50';
+        form.querySelector('input[name=modules][value=browser-travel]').click();
+        form.querySelector('input[name="action:browser-travel.overview"]').click();
+        form.requestSubmit();
+      })()`);
+      await waitFor(() =>
+        evaluate(
+          "Array.from(document.querySelectorAll('table')).some(table=>table.textContent.includes('Browser draft plan'))",
+        ),
+      );
+      await screenshot("plan-version-saved");
+
       await cdp("Page.navigate", { url: origin + "/dashboard" });
       await waitFor(() =>
         evaluate(

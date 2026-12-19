@@ -129,7 +129,11 @@ export class CompanyRegistry {
   async onModuleDestroy() {
     await this.pool?.end();
   }
-  async query(sql: string, values: unknown[]) {
+  async query(
+    sql: string,
+    values: unknown[],
+    messages?: { duplicate: string; invalid: string },
+  ) {
     if (!this.pool) throw new ServiceUnavailableException();
     try {
       return await this.pool.query(sql, values);
@@ -138,7 +142,18 @@ export class CompanyRegistry {
         error instanceof Error && "code" in error ? error.code : null;
       if (code === "42501") throw new ForbiddenException();
       if (code === "23505")
-        throw new ConflictException("The company code is already registered.");
+        throw new ConflictException(
+          messages?.duplicate ?? "The company code is already registered.",
+        );
+      if (
+        messages &&
+        (code === "23514" ||
+          code === "23503" ||
+          code === "22007" ||
+          code === "22008" ||
+          code === "P0002")
+      )
+        throw new BadRequestException(messages.invalid);
       throw new ServiceUnavailableException();
     }
   }

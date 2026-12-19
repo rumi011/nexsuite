@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 import Link from "next/link";
 import { useState } from "react";
 import {
@@ -193,6 +193,17 @@ function WorkspaceShell({
                 </p>
                 <Link className="ns-button ns-secondary" href="/companies">
                   Open company registry
+                </Link>
+              </section>
+            )}
+            {context.realm === "platform" && context.role === "SUPER_ADMIN" && (
+              <section className="ns-card">
+                <h2>Catalog and plans</h2>
+                <p>
+                  Configure modules, feature actions and subscription pricing.
+                </p>
+                <Link href="/catalog" className="ns-button ns-secondary">
+                  Open catalog and plans
                 </Link>
               </section>
             )}

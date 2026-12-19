@@ -213,6 +213,14 @@ export async function verifyAuth(
           ["USER", await provision("company-user", "company", "USER")],
         ];
         if (review) {
+          profiles.push([
+            "PLAN_CHECKER",
+            await provision(
+              "plan-reviewer@local.invalid",
+              "platform",
+              "SUPER_ADMIN",
+            ),
+          ]);
           console.log("Open " + preview.origin + "/login");
           console.log(
             "Create new TOTP entries for this run. Keep this terminal private.",
@@ -435,6 +443,267 @@ export async function verifyAuth(
     assert.equal(platformSession.status, 200);
     assert.equal((await login(platformLogin)).status, 401);
     const platformCookie = cookie(platformSession);
+
+    const catalog = async (operation, data, as = platformCookie) =>
+      post("catalog", { operation, data }, as);
+    const readCatalog = async () =>
+      request("catalog", { cookie: platformCookie });
+    assert.equal((await request("catalog")).status, 403);
+    assert.equal(
+      (
+        await catalog("module", {
+          code: "travel",
+          name: "Tours and travel",
+          category: "VERTICAL",
+          dependencies: ["unknown"],
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await catalog("module", {
+          code: "travel",
+          name: "Tours and travel",
+          category: "VERTICAL",
+          dependencies: ["core-security"],
+        })
+      ).status,
+      201,
+    );
+    assert.equal(
+      (
+        await catalog("module", {
+          code: "travel",
+          name: "Duplicate",
+          category: "VERTICAL",
+        })
+      ).status,
+      409,
+    );
+    assert.equal(
+      (
+        await catalog("feature", {
+          code: "travel.packages",
+          module: "travel",
+          name: "Packages",
+          actions: ["View", "Create"],
+        })
+      ).status,
+      201,
+    );
+    assert.equal(
+      (
+        await catalog("module", {
+          code: "branded-domain",
+          name: "Branded domain",
+          category: "OPTIONAL",
+          dependencies: ["travel"],
+        })
+      ).status,
+      201,
+    );
+    const plans = await (await readCatalog()).json();
+    const requiredModules = plans.modules
+      .filter((x) => x.mandatory)
+      .map((x) => x.code);
+    const requiredGrants = Object.fromEntries(
+      plans.features.filter((x) => x.mandatory).map((x) => [x.code, x.actions]),
+    );
+    const plan = {
+      name: "Local review plan",
+      term: "MONTHLY",
+      currency: "USD",
+      effectiveFrom: "2031-01-01",
+      effectiveTo: "2031-12-31",
+      trialDays: 14,
+      graceDays: 7,
+      userLimit: 5,
+      branchLimit: 1,
+      storageMb: 1024,
+      maintenanceIncluded: true,
+      modules: [...requiredModules, "travel"],
+      grants: { ...requiredGrants, "travel.packages": ["View"] },
+      fees: [
+        {
+          kind: "SUBSCRIPTION",
+          frequency: "MONTHLY",
+          amount: "10.25",
+          taxRate: "0",
+          taxTreatment: "EXCLUSIVE",
+        },
+        {
+          kind: "INSTALLATION",
+          frequency: "ONE_TIME",
+          amount: "0",
+          taxRate: "0",
+          taxTreatment: "INCLUSIVE",
+        },
+        {
+          kind: "HOSTING",
+          frequency: "MONTHLY",
+          amount: "2.00",
+          taxRate: "0",
+          taxTreatment: "EXCLUSIVE",
+        },
+        {
+          kind: "MAINTENANCE",
+          frequency: "YEARLY",
+          amount: "12.00",
+          taxRate: "0",
+          taxTreatment: "EXCLUSIVE",
+        },
+        {
+          kind: "ADD_ON",
+          frequency: "MONTHLY",
+          amount: "3.50",
+          taxRate: "0",
+          taxTreatment: "EXCLUSIVE",
+          addOnCode: "branded-domain",
+          addOnLimit: 1,
+          addOnFrom: "2031-01-01",
+          addOnTo: "2031-12-31",
+        },
+      ],
+    };
+    assert.equal(
+      (await catalog("draft", { ...plan, modules: ["travel"] })).status,
+      400,
+    );
+    assert.equal(
+      (
+        await catalog("draft", {
+          ...plan,
+          grants: { ...plan.grants, "travel.packages": ["Delete Draft"] },
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (await catalog("draft", { ...plan, trialDays: 91 })).status,
+      400,
+    );
+    assert.equal(
+      (
+        await catalog("draft", {
+          ...plan,
+          fees: [{ ...plan.fees[0], frequency: "YEARLY" }],
+        })
+      ).status,
+      400,
+    );
+    const draft = await catalog("draft", plan);
+    assert.equal(draft.status, 201);
+    const draftId = (await draft.json()).id;
+    assert.equal((await catalog("approve", { id: draftId })).status, 403);
+    const checker = await provision(
+      "plan-reviewer@local.invalid",
+      "platform",
+      "SUPER_ADMIN",
+    );
+    const reviewer = await login({
+      ...checker.account,
+      code: primitives.totp(checker.secret, Math.floor(Date.now() / 30000)),
+    });
+    assert.equal(reviewer.status, 200);
+    const checkerCookie = cookie(reviewer);
+    assert.equal(
+      (await catalog("approve", { id: draftId }, checkerCookie)).status,
+      201,
+    );
+    assert.equal(
+      (await catalog("publish", { id: draftId }, checkerCookie)).status,
+      201,
+    );
+    const published = (await (await readCatalog()).json()).plans.find(
+      (p) => p.id === draftId,
+    );
+    assert.equal(published.status, "PUBLISHED");
+    const next = await catalog("draft", {
+      ...plan,
+      planId: published.plan_id,
+      term: "YEARLY",
+      fees: [{ ...plan.fees[0], frequency: "YEARLY", amount: "100.00" }],
+    });
+    assert.equal(next.status, 201);
+    const nextId = (await next.json()).id;
+    assert.equal(
+      (await catalog("approve", { id: nextId }, checkerCookie)).status,
+      201,
+    );
+    assert.equal(
+      (await catalog("publish", { id: nextId }, checkerCookie)).status,
+      409,
+    );
+    assert.equal(
+      (
+        await catalog("draft", {
+          ...plan,
+          planId: published.plan_id,
+          term: "ONE_TIME",
+          fees: [
+            {
+              kind: "LICENSE",
+              frequency: "ONE_TIME",
+              amount: "99.00",
+              taxRate: "0",
+              taxTreatment: "EXCLUSIVE",
+            },
+          ],
+        })
+      ).status,
+      201,
+    );
+    assert.equal(
+      (await catalog("retire", { id: draftId }, checkerCookie)).status,
+      201,
+    );
+    const retained = (await (await readCatalog()).json()).plans.find(
+      (p) => p.id === draftId,
+    );
+    assert.equal(retained.status, "RETIRED");
+    assert.deepEqual(retained.fees, published.fees);
+    const legacyDraft = await catalog("draft", {
+      ...plan,
+      planId: published.plan_id,
+      effectiveFrom: "2033-01-01",
+      effectiveTo: "2033-12-31",
+      fees: [
+        {
+          kind: "SUBSCRIPTION",
+          frequency: "MONTHLY",
+          amount: "0",
+          taxRate: "0",
+          taxTreatment: "EXCLUSIVE",
+        },
+      ],
+    });
+    assert.equal(legacyDraft.status, 201);
+    const legacyId = (await legacyDraft.json()).id;
+    assert.equal(
+      (await catalog("approve", { id: legacyId }, checkerCookie)).status,
+      201,
+    );
+    assert.equal(
+      (
+        await catalog("module", {
+          code: "new-core",
+          name: "New mandatory core",
+          category: "CORE",
+          mandatory: true,
+        })
+      ).status,
+      201,
+    );
+    assert.equal(
+      (await catalog("publish", { id: legacyId }, checkerCookie)).status,
+      400,
+    );
+
+    console.log(
+      "PASS SRS 3.47 catalog, required dependencies, grants, fee terms, maker-checker, overlap and immutable version history",
+    );
+
     const restrictedPlatform = runtimePool.createRolePool({
       ...base,
       user: "platform_service",

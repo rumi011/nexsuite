@@ -37,4 +37,6 @@ The Product Owner accepted the Company Registry, Pending Onboarding, pending-com
 
 SRS 3.46.1 registry and pending onboarding passed for the accepted 01C scope. SRS 3.46.4, 3.46.6 and 3.46.7 have evidence for the 01C registry boundary only. The remaining platform duties and support access retain their existing checkpoint assignments.
 
-The local 01C verification gate passed and 01D is ready for separate Product Owner authorization. See [01C verification](../evidence/01C/verification.md).
+The local 01C verification gate and Product Owner UAT passed. See [01C verification](../evidence/01C/verification.md).
+
+The local 01D verification gate passed. See [01D verification](../evidence/01D/verification.md). Company license issuance, live entitlements and subscription billing remain in 01E, which requires separate Product Owner approval.

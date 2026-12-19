@@ -77,3 +77,16 @@ Open http://127.0.0.1:3111/login. Use the fresh credentials and authenticator se
 Restart the disposable review command to apply migration 005 to a fresh fixture. After signing in as the fixture Super Admin, use Companies on the protected dashboard. Registration creates only a Pending onboarding company. Configure allows the pending record's base currency, timezone, display date format and fiscal-year start month to be updated. Requested verticals are onboarding selections and grant no entitlements.
 
 Branch storage is installed with forced row-level security. Branch operations require the later licensed capacity, branch scope and delegation controls. Tenant profile edits, activation, invitations, lifecycle transitions, and branding remain closed until their applicable controls are available.
+
+### Catalog and plan review
+
+Open a fresh local review fixture with a private interactive PowerShell terminal.
+
+~~~powershell
+$env:NEX_REVIEW_PORT = "3112"
+corepack.cmd pnpm review:01b
+~~~
+
+Open http://127.0.0.1:3112/login. Use the printed Super Admin fixture credentials and authenticator key, then open **Catalog and plans** from the Platform overview. Register a module and feature, select their available actions when drafting a plan version, and enter the applicable fee lines. The fixture also provisions a separate Plan Checker account in the Platform realm for approval, publication and retirement. Keep both sets of credentials private.
+
+Plan catalog changes are confined to the disposable review database. Publishing a plan makes its version available to future licensed workflows. Company assignments and billing belong to 01E.
