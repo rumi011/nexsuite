@@ -182,6 +182,7 @@ try {
           "010_action_authority",
           "011_license_outbox_delivery",
           "012_password_login_policy",
+          "013_subscription_billing",
         ]) {
           await migrator.query(
             await readFile(
@@ -206,6 +207,7 @@ try {
           {
             dispatcher: passwords.outbox_dispatcher,
             worker: passwords.tenant_worker,
+            billing: passwords.billing_service,
           },
         );
       }

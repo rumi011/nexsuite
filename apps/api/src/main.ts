@@ -1,5 +1,6 @@
 import "reflect-metadata";
 import { CatalogController } from "./core/catalog";
+import { SubscriptionBillingController } from "./core/subscription-billing";
 import { CompanyLicenseController } from "./core/company-license";
 import { CompanyController, CompanyRegistry } from "./core/company-registry";
 import { AuthController, IdentityService } from "./core/identity";
@@ -44,6 +45,7 @@ class HealthController {
     AuthController,
     CompanyController,
     CatalogController,
+    SubscriptionBillingController,
     CompanyLicenseController,
   ],
   providers: [IdentityService, CompanyRegistry],

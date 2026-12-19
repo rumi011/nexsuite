@@ -11,6 +11,7 @@ import { createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { verifyBilling } from "./billing.mjs";
 import primitives from "../../apps/api/dist/core/auth-crypto.js";
 
 export async function verifyAuth(
@@ -129,6 +130,9 @@ export async function verifyAuth(
   const platformUrl = new URL(url);
   platformUrl.username = "platform_service";
   platformUrl.password = platformPassword;
+  const billingUrl = new URL(url);
+  billingUrl.username = "billing_service";
+  billingUrl.password = outboxPasswords.billing;
   const review = process.argv.includes("--review");
   if (review && !process.stdout.isTTY)
     throw new Error("Run review from a private interactive terminal");
@@ -155,6 +159,7 @@ export async function verifyAuth(
       API_PORT: String(port),
       NEX_IDENTITY_DATABASE_URL: url.href,
       NEX_PLATFORM_DATABASE_URL: platformUrl.href,
+      NEX_BILLING_DATABASE_URL: billingUrl.href,
       NEX_MFA_KEY: key.toString("hex"),
       NEX_WEB_ORIGIN: origin,
       NEX_LOCAL_REVIEW_DIAGNOSTICS: review ? "1" : "0",
@@ -721,6 +726,17 @@ export async function verifyAuth(
       (p) => p.id === draftId,
     );
     assert.equal(published.status, "PUBLISHED");
+    await verifyBilling({
+      pool,
+      catalog,
+      plan,
+      request,
+      post,
+      platformCookie,
+      checkerCookie,
+      otherTenant,
+      companyCookie: first,
+    });
     const trial = {
       id: randomUUID(),
       company: tenant,

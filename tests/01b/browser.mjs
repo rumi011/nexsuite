@@ -173,7 +173,7 @@ export async function verifyBrowser(
       return result.result.value;
     }
     async function screenshot(name) {
-      if (authOnly) return;
+      if (authOnly || process.env.NEX_UAT_SKIP_SCREENSHOTS === "1") return;
       const dir = fileURLToPath(
         new URL("../../.local/01b-browser/", import.meta.url),
       );
@@ -208,7 +208,7 @@ export async function verifyBrowser(
     await cdp("Page.navigate", { url: origin + "/login" });
     await waitFor(() =>
       evaluate(
-        "document.querySelector('form button:not([disabled])') !== null",
+        "location.pathname === '/login' && document.querySelector('input[name=email]') !== null && document.querySelector('form button[type=submit]:not([disabled]), form button:not([type]):not([disabled])') !== null",
       ),
     );
     await screenshot("login-" + role.toLowerCase());
@@ -371,6 +371,21 @@ export async function verifyBrowser(
           false,
         );
 
+        await cdp("Page.navigate", { url: origin + "/billing" });
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('h1')?.textContent === 'Subscription billing' && document.querySelector('select')?.options.length > 1",
+          ),
+        );
+        await evaluate(`(() => {
+          const company = document.querySelector('select');
+          company.selectedIndex = 1;
+          company.dispatchEvent(new Event('change', {bubbles: true}));
+        })()`);
+        await waitFor(() =>
+          evaluate("Boolean(document.querySelector('input[name=start]'))"),
+        );
+
         await cdp("Page.navigate", { url: origin + "/dashboard" });
         await waitFor(() =>
           evaluate(
@@ -378,6 +393,12 @@ export async function verifyBrowser(
           ),
         );
       } else {
+        await cdp("Page.navigate", { url: origin + "/billing" });
+        await waitFor(() =>
+          evaluate(
+            "location.pathname === '/dashboard' && document.querySelector('h1')?.textContent === 'Company overview'",
+          ),
+        );
         await cdp("Page.navigate", { url: origin + "/licenses" });
         await waitFor(() =>
           evaluate(

@@ -1,8 +1,9 @@
 ﻿"use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useEffect, useState, type FormEvent } from "react";
-import { Brand, Button, Feedback, Field } from "../components/admin-ui";
+import { Button, Feedback, Field } from "../components/admin-ui";
 import styles from "./login.module.css";
 
 const emailKey = "nexsuite.remembered-email";
@@ -13,6 +14,7 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(false);
   const [companies, setCompanies] = useState<Company[]>([]);
+  const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -23,6 +25,7 @@ export default function Login() {
         setRemember(true);
       }
     } catch {}
+    setReady(true);
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -40,6 +43,7 @@ export default function Login() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!ready || busy) return;
     const form = new FormData(event.currentTarget);
     const membership = form.get("membership");
     const submittedEmail = String(form.get("email") ?? email);
@@ -79,15 +83,20 @@ export default function Login() {
 
   return (
     <main className={styles.surface}>
-      <header className={styles.brand}>
-        <Brand />
-      </header>
       <section className={styles.card} aria-labelledby="login-heading">
+        <Image
+          className={styles.brand}
+          src="/nexsuite-logo.png"
+          alt="NexSuite"
+          width={2020}
+          height={768}
+          sizes="(max-width: 480px) 210px, 240px"
+        />
         <h1 id="login-heading">
           {companies.length ? "Choose a company" : "Sign in to NexSuite"}
         </h1>
         {error && <Feedback error>{error}</Feedback>}
-        <form onSubmit={submit}>
+        <form method="post" onSubmit={submit}>
           {companies.length ? (
             <Field label="Company">
               <select name="membership" required>
@@ -143,7 +152,7 @@ export default function Login() {
               </div>
             </>
           )}
-          <Button disabled={busy}>
+          <Button disabled={!ready || busy}>
             {busy ? "Signing in…" : companies.length ? "Continue" : "Sign in"}
           </Button>
           {companies.length > 0 && (

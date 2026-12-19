@@ -4,30 +4,29 @@
   margin: 0;
   display: grid;
   place-items: center;
-  padding: 4.5rem 1.25rem;
+  padding: clamp(1rem, 5vw, 3rem) 1rem;
   background:
-    radial-gradient(ellipse at 16% 10%, #c2e9fa 0%, transparent 54%),
-    linear-gradient(155deg, #dff3ff, #f8fbff 62%, #e0edfc);
+    radial-gradient(ellipse at 85% 80%, #f7fbff 0%, transparent 55%),
+    linear-gradient(155deg, #a8d9f1, #dceffc 57%, #f3f8fd);
   color: #10294a;
 }
 .brand {
-  position: absolute;
-  inset: 1.25rem auto auto 1.5rem;
-  border: 0;
-  padding: 0;
-  background: transparent;
+  display: block;
+  width: min(100%, clamp(210px, 43vw, 240px));
+  height: auto;
+  margin: 0 auto 0.25rem;
 }
 .card {
-  width: min(100%, 27rem);
-  padding: clamp(1.25rem, 5vw, 2.25rem);
+  width: min(100%, 24rem);
+  padding: clamp(1.25rem, 5vw, 1.75rem);
   background: #ffffff;
   border: 1px solid #c8ddef;
   border-radius: 1.4rem;
   box-shadow: 0 1.5rem 4rem #225d9426;
 }
 .card h1 {
-  margin: 0 0 1.5rem;
-  font-size: 1.6rem;
+  margin: 0 0 1.25rem;
+  font-size: clamp(1.35rem, 4.8vw, 1.55rem);
   text-align: center;
 }
 .card form {

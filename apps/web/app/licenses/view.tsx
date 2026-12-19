@@ -29,7 +29,7 @@ type Overview = {
   };
   changes: {
     id: string;
-    kind: Operation;
+    kind: Operation | "PAID";
     reason: string;
     approved_at: string | null;
     independent: boolean;
@@ -353,8 +353,12 @@ export function LicenseView() {
           <ul>
             {overview.changes.map((change) => (
               <li key={change.id}>
-                <strong>{operations[change.kind]}</strong> ·{" "}
-                {change.approved_at ? "Approved" : "Pending approval"}
+                <strong>
+                  {change.kind === "PAID"
+                    ? "Paid subscription"
+                    : operations[change.kind]}
+                </strong>{" "}
+                · {change.approved_at ? "Approved" : "Pending approval"}
                 <p>{change.reason}</p>
                 {!change.approved_at && change.independent && (
                   <Button

@@ -106,3 +106,15 @@ The review command provisions a disposable Redis Queue and starts the scoped lic
 Run `corepack.cmd pnpm review:uat` from a private interactive terminal and open http://127.0.0.1:3120/login. The account is admin@nexsuite.local. The generated password is shown only on first provisioning; save it in your password manager. The dedicated Docker database and Argon2id credential persist when you stop and restart the application. The disposable automated review databases are separate.
 
 To explicitly reset the persistent local account, stop its application, then run `node scripts/local/uat.mjs --reset-admin` from a private terminal after building the API. The command revokes existing sessions and outstanding reset tokens, replaces the password hash, and prints a new password once. It does not delete the database. Do not use this local-only command against production.
+
+### 01E.2 subscription billing UAT
+
+Use the same `corepack.cmd pnpm review:uat` and http://127.0.0.1:3120/login. The private terminal provisions `checker@nexsuite.local` once as the independent Super Admin; its password is separate from `admin@nexsuite.local`. To reset only the checker, stop UAT and use `node scripts/local/uat.mjs --reset-checker`.
+
+1. As admin, register a synthetic company and draft a Monthly plan containing a positive Monthly Subscription fee (an Installation fee is optional). Have checker approve and publish the plan using Catalog and plans. Make the plan effective for the proposed start date.
+2. As admin, open **Subscription billing**, select the company, choose the published plan, enter today's company-local date for immediate activation (or the exclusive end of an overlapping trial), and select **Issue invoice**.
+3. Record a synthetic **Receipt** or **Approved credit** with payer, date, unique reference and amount. As checker, compare the entered details with the independent evidence and select **Verify funding**. Partial funding leaves the invoice outstanding.
+4. As admin, select **Request license approval**. As checker, select **Approve paid term**. The resulting term is Active or Scheduled based on the database clock.
+5. Select **Issue renewal invoice** at the existing paid term's exclusive end; repeat recording, independent verification and approval. Renewal retains the contract price and skips installation. The new entitlement begins at the future boundary.
+
+This base billing flow supports monthly and yearly subscriptions and perpetual purchases without separate service terms. Plans with separate hosting, maintenance or add-on fees are rejected rather than granted without the required service authority. Collection is manual verified evidence; UAT never initiates an external charge.

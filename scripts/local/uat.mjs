@@ -15,7 +15,12 @@ import {
 const container = "nexsuite-local-uat-postgres";
 const origin = "http://127.0.0.1:3120";
 const email = "admin@nexsuite.local";
-const reset = process.argv.includes("--reset-admin");
+const checkerEmail = "checker@nexsuite.local";
+const resetEmail = process.argv.includes("--reset-admin")
+  ? email
+  : process.argv.includes("--reset-checker")
+    ? checkerEmail
+    : null;
 const docker = (args, env = {}) =>
   execFileSync("docker", args, {
     encoding: "utf8",
@@ -161,48 +166,97 @@ try {
     ]);
     await db.query("COMMIT");
   }
-  const existingAdmin = (
-    await db.query(
-      "SELECT c.id FROM identity.credential c JOIN authority.platform_user p ON p.id=c.platform_user_id WHERE p.email=$1",
-      [email],
-    )
-  ).rows[0];
-  if (!existingAdmin || reset) {
-    const password = crypto.opaqueToken();
-    newPassword = password;
-    const hash = await crypto.hashPassword(password);
-    await db.query("BEGIN");
-    if (existingAdmin) {
+  for (const accountEmail of resetEmail
+    ? [resetEmail]
+    : [email, checkerEmail]) {
+    const existingAdmin = (
       await db.query(
-        "UPDATE identity.credential SET password_hash=$2 WHERE id=$1",
-        [existingAdmin.id, hash],
-      );
-      await db.query(
-        "UPDATE identity.session SET revoked_at=clock_timestamp() WHERE credential_id=$1 AND revoked_at IS NULL",
-        [existingAdmin.id],
-      );
-      await db.query(
-        "UPDATE identity.password_reset SET used_at=clock_timestamp() WHERE credential_id=$1 AND used_at IS NULL",
-        [existingAdmin.id],
-      );
-      await db.query("DELETE FROM identity.login_attempt WHERE digest=$1", [
-        crypto.digest(JSON.stringify(["email", email])),
-      ]);
-    } else {
-      await db.query(
-        "WITH account AS (INSERT INTO authority.platform_user(email,role,mfa_enabled) VALUES($1,'SUPER_ADMIN',false) RETURNING id) INSERT INTO identity.credential(platform_user_id,password_hash) SELECT id,$2 FROM account",
-        [email, hash],
-      );
+        "SELECT c.id FROM identity.credential c JOIN authority.platform_user p ON p.id=c.platform_user_id WHERE p.email=$1",
+        [accountEmail],
+      )
+    ).rows[0];
+    if (!existingAdmin || resetEmail) {
+      const password = crypto.opaqueToken();
+      if (accountEmail === email) newPassword = password;
+      const hash = await crypto.hashPassword(password);
+      await db.query("BEGIN");
+      if (existingAdmin) {
+        await db.query(
+          "UPDATE identity.credential SET password_hash=$2 WHERE id=$1",
+          [existingAdmin.id, hash],
+        );
+        await db.query(
+          "UPDATE identity.session SET revoked_at=clock_timestamp() WHERE credential_id=$1 AND revoked_at IS NULL",
+          [existingAdmin.id],
+        );
+        await db.query(
+          "UPDATE identity.password_reset SET used_at=clock_timestamp() WHERE credential_id=$1 AND used_at IS NULL",
+          [existingAdmin.id],
+        );
+        await db.query("DELETE FROM identity.login_attempt WHERE digest=$1", [
+          crypto.digest(JSON.stringify(["email", accountEmail])),
+        ]);
+      } else {
+        await db.query(
+          "WITH account AS (INSERT INTO authority.platform_user(email,role,mfa_enabled) VALUES($1,'SUPER_ADMIN',false) RETURNING id) INSERT INTO identity.credential(platform_user_id,password_hash) SELECT id,$2 FROM account",
+          [accountEmail, hash],
+        );
+      }
+      await db.query("COMMIT");
+      console.log("Local Super Admin email:", accountEmail);
+      console.log("Local password (save privately; shown only now):", password);
     }
-    await db.query("COMMIT");
-    console.log("Local Super Admin email:", email);
-    console.log("Local password (save privately; shown only now):", password);
   }
 } finally {
   db.release(true);
   await pool.end();
 }
-if (reset) process.exit(0);
+if (resetEmail) process.exit(0);
+const queueName = "nexsuite-local-uat-queue";
+const queuePassword = roleSecret("queue");
+const existingQueue = docker([
+  "ps",
+  "-a",
+  "--filter",
+  "name=^/" + queueName + "$",
+  "--format",
+  "{{.Names}}",
+]);
+if (!existingQueue) {
+  docker(
+    [
+      "run",
+      "-d",
+      "--name",
+      queueName,
+      "--label",
+      "nexsuite.mode=persistent-uat",
+      "-v",
+      "nexsuite-local-uat-queue-data:/data",
+      "-p",
+      "127.0.0.1::6379",
+      "-e",
+      "REDISCLI_AUTH",
+      "redis:7.4.8-alpine",
+      "sh",
+      "-c",
+      'umask 077; printf "requirepass %s\n" "$REDISCLI_AUTH" >/tmp/redis.conf; chown redis:redis /tmp/redis.conf; exec docker-entrypoint.sh redis-server /tmp/redis.conf --maxmemory 64mb --maxmemory-policy noeviction --appendonly yes --save ""',
+    ],
+    { REDISCLI_AUTH: queuePassword },
+  );
+} else {
+  assert.equal(
+    docker([
+      "inspect",
+      "--format",
+      '{{ index .Config.Labels "nexsuite.mode" }}',
+      queueName,
+    ]),
+    "persistent-uat",
+  );
+  docker(["start", queueName]);
+}
+const queuePort = docker(["port", queueName, "6379/tcp"]).split(":").at(-1);
 async function startup() {
   const port = await freePort();
   const api = spawn(
@@ -217,7 +271,24 @@ async function startup() {
         NEX_WEB_ORIGIN: origin,
         NEX_IDENTITY_DATABASE_URL: roleUrl("identity_service"),
         NEX_PLATFORM_DATABASE_URL: roleUrl("platform_service"),
+        NEX_BILLING_DATABASE_URL: roleUrl("billing_service"),
         NEX_MFA_KEY: roleSecret("local-mfa-storage"),
+      },
+    },
+  );
+  const worker = spawn(
+    process.execPath,
+    [fileURLToPath(new URL("../../apps/worker/dist/main.js", import.meta.url))],
+    {
+      stdio: "ignore",
+      windowsHide: true,
+      env: {
+        ...process.env,
+        WORKER_PORT: String(await freePort()),
+        NEX_OUTBOX_DATABASE_URL: roleUrl("outbox_dispatcher"),
+        NEX_TENANT_WORKER_DATABASE_URL: roleUrl("tenant_worker"),
+        NEX_REDIS_QUEUE_URL:
+          "redis://:" + queuePassword + "@127.0.0.1:" + queuePort,
       },
     },
   );
@@ -241,10 +312,12 @@ async function startup() {
       close() {
         preview.close();
         api.kill();
+        worker.kill();
       },
     };
   } catch (error) {
     api.kill();
+    worker.kill();
     throw error;
   }
 }

@@ -259,6 +259,9 @@ function WorkspaceShell({
                 <Link href="/licenses" className="ns-button ns-secondary">
                   Manage company licenses
                 </Link>
+                <Link href="/billing" className="ns-button ns-secondary">
+                  Subscription billing
+                </Link>
               </section>
             )}
             <section className="ns-card ns-security-card">
