@@ -183,6 +183,7 @@ try {
           "011_license_outbox_delivery",
           "012_password_login_policy",
           "013_subscription_billing",
+          "014_initial_admin",
         ]) {
           await migrator.query(
             await readFile(

@@ -14,14 +14,16 @@ export async function verifyBilling({
   companyCookie,
 }) {
   const company = randomUUID();
+  const memberEmail = "billing-verification@example.invalid";
   const { today } = (
     await pool.query(
-      "INSERT INTO authority.company(id,slug,name) VALUES($1,'billing-verification','Billing verification') RETURNING (clock_timestamp() AT TIME ZONE timezone)::date::text AS today",
-      [company],
+      "INSERT INTO authority.company(id,slug,name,initial_admin_email) VALUES($1,'billing-verification','Billing verification',$2) RETURNING (clock_timestamp() AT TIME ZONE timezone)::date::text AS today",
+      [company, memberEmail],
     )
   ).rows[0];
   const draft = await catalog("draft", {
     ...plan,
+    userLimit: 1,
     name: "Billing verification monthly",
     effectiveFrom: today,
     effectiveTo: "2099-12-31",
@@ -61,6 +63,10 @@ export async function verifyBilling({
     assert.equal(result.status, 200);
     return result.json();
   };
+  const invite = (operation, data = {}, as = platformCookie) =>
+    post("initial-admin", { company, operation, ...data }, as);
+  const reserve = () => invite("RESERVE", { mobile: "+8801700000000" });
+  assert.equal((await reserve()).status, 400);
   assert.equal(
     (await request("billing?company=" + company, { cookie: companyCookie }))
       .status,
@@ -144,21 +150,49 @@ export async function verifyBilling({
   assert.equal(issued.license.state, "ACTIVE");
   assert.equal(issued.license.version, 1);
   assert.equal(issued.invoices[0].applied, true);
-  const memberEmail = "billing-verification@example.invalid";
   const password = auth.opaqueToken();
-  await pool.query(
-    `WITH account AS (
-      INSERT INTO identity.company_user(email,mobile,status) VALUES($1,'0000000000','ACTIVE') RETURNING id
-    ), credential AS (
-      INSERT INTO identity.credential(company_user_id,password_hash) SELECT id,$2 FROM account RETURNING company_user_id
-    ), membership AS (
-      INSERT INTO identity.membership(tenant_id,user_id,login,status) SELECT $3,company_user_id,'billing-review','ACTIVE'
-      FROM credential RETURNING id
-    )
-    INSERT INTO authority.member_action_grant(membership_id,feature,action,allowed)
-    SELECT id,'core-administration.license-summary','View',true FROM membership`,
-    [memberEmail, await auth.hashPassword(password), company],
+  const reservations = await Promise.all([reserve(), reserve()]);
+  assert.deepEqual(
+    reservations.map((response) => response.status).sort(),
+    [201, 409],
   );
+  const { id: cancelled } = await reservations
+    .find((response) => response.ok)
+    .json();
+  assert.equal((await invite("CANCEL", { id: cancelled })).status, 201);
+  const held = await reserve();
+  assert.equal(held.status, 201);
+  const { id: hold } = await held.json();
+  assert.equal((await invite("APPROVE", { id: hold })).status, 403);
+  assert.equal(
+    (await invite("APPROVE", { id: hold, company: otherTenant }, checkerCookie))
+      .status,
+    403,
+  );
+  const approvedInvite = await invite("APPROVE", { id: hold }, checkerCookie);
+  assert.equal(approvedInvite.status, 201);
+  const { code } = await approvedInvite.json();
+  await pool.query(
+    "UPDATE authority.company_license SET suspended_at=clock_timestamp() WHERE company_id=$1",
+    [company],
+  );
+  assert.equal(
+    (await post("initial-admin/activate", { code, password })).status,
+    403,
+  );
+  await pool.query(
+    "UPDATE authority.company_license SET suspended_at=NULL WHERE company_id=$1",
+    [company],
+  );
+  const activations = await Promise.all([
+    post("initial-admin/activate", { code, password }),
+    post("initial-admin/activate", { code, password }),
+  ]);
+  assert.deepEqual(
+    activations.map((response) => response.status).sort(),
+    [204, 403],
+  );
+  assert.equal((await reserve()).status, 409);
   const signedIn = await post("login", { email: memberEmail, password });
   assert.equal(signedIn.status, 200);
   const memberCookie = signedIn.headers
@@ -168,6 +202,25 @@ export async function verifyBilling({
   const live = await request("license-summary", { cookie: memberCookie });
   assert.equal(live.status, 200);
   assert.equal((await live.json()).state, "ACTIVE");
+  const session = await request("context", { cookie: memberCookie });
+  assert.equal((await session.json()).role, "ADMIN");
+  assert.equal(
+    (await invite("CANCEL", { company: otherTenant, id: hold }, memberCookie))
+      .status,
+    403,
+  );
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT count(*)::int AS total FROM authority.initial_admin_invite i JOIN identity.auth_event a ON a.membership_id=i.membership_id WHERE i.id=$1 AND a.action='membership_change'",
+        [hold],
+      )
+    ).rows[0].total,
+    1,
+  );
+  console.log(
+    "PASS initial-admin last-seat race, cancellation, independent approval, suspension, single-use activation and tenant-scoped sign-in",
+  );
   assert.equal(
     (await request("billing?company=" + otherTenant, { cookie: memberCookie }))
       .status,

@@ -118,3 +118,7 @@ Use the same `corepack.cmd pnpm review:uat` and http://127.0.0.1:3120/login. The
 5. Select **Issue renewal invoice** at the existing paid term's exclusive end; repeat recording, independent verification and approval. Renewal retains the contract price and skips installation. The new entitlement begins at the future boundary.
 
 This base billing flow supports monthly and yearly subscriptions and perpetual purchases without separate service terms. Plans with separate hosting, maintenance or add-on fees are rejected rather than granted without the required service authority. Collection is manual verified evidence; UAT never initiates an external charge.
+
+### Initial company administrator UAT
+
+At http://127.0.0.1:3120/login (start with `corepack.cmd pnpm review:uat`), use `admin@nexsuite.local` to register the company with a new initial-admin email and assign a published plan through Company licenses (approved trial) or Subscription billing (verified and approved paid term). The term must be live. Open **Initial company administrator**, select the company, enter the contact phone and **Reserve admin seat**. As `checker@nexsuite.local`, open the same company and **Approve invitation**. Privately deliver the one-time link to the registered email owner; no email provider is connected. Open the link in a separate private browser window, set a password, then sign in at the original login URL with that email and password. Unused reservations expire after 24 hours or can be cancelled by Super Admin.

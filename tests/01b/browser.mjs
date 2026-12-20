@@ -386,6 +386,12 @@ export async function verifyBrowser(
           evaluate("Boolean(document.querySelector('input[name=start]'))"),
         );
 
+        await cdp("Page.navigate", { url: origin + "/initial-admin" });
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('h1')?.textContent === 'Initial company administrator' && document.querySelector('select')?.options.length > 1",
+          ),
+        );
         await cdp("Page.navigate", { url: origin + "/dashboard" });
         await waitFor(() =>
           evaluate(
@@ -393,6 +399,12 @@ export async function verifyBrowser(
           ),
         );
       } else {
+        await cdp("Page.navigate", { url: origin + "/initial-admin" });
+        await waitFor(() =>
+          evaluate(
+            "location.pathname === '/dashboard' && document.querySelector('h1')?.textContent === 'Company overview'",
+          ),
+        );
         await cdp("Page.navigate", { url: origin + "/billing" });
         await waitFor(() =>
           evaluate(

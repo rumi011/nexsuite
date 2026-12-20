@@ -571,6 +571,29 @@ export class IdentityService {
     });
   }
 
+  async acceptInitialAdmin(code: unknown, rawPassword: unknown) {
+    const token = this.checkedToken(code);
+    const password = this.checkedPassword(rawPassword);
+    await this.rateLimit(digest("initial-admin-activation"), 30);
+    const encoded = await hashPassword(password);
+    try {
+      await this.db().query("SELECT authority.initial_admin_accept($1,$2)", [
+        token,
+        encoded,
+      ]);
+    } catch (error) {
+      const state =
+        error instanceof Error && "code" in error ? error.code : null;
+      if (state === "42501" || state === "23514" || state === "23505")
+        throw new ForbiddenException(
+          "This invitation is no longer eligible. Contact the administrator.",
+        );
+      throw new ServiceUnavailableException(
+        "Activation is temporarily unavailable.",
+      );
+    }
+  }
+
   async refresh(token: string) {
     const result = await this.transaction(async (db) => {
       // Serialize all refreshes for this family, including replays of old tokens.
@@ -750,6 +773,15 @@ export class AuthController {
   ) {
     this.csrf(origin);
     return this.identity.resetPassword(body?.token, body?.password);
+  }
+  @Post("initial-admin/activate")
+  @HttpCode(204)
+  activateInitialAdmin(
+    @Body() body: { code?: unknown; password?: unknown },
+    @Headers("origin") origin: string | undefined,
+  ) {
+    this.csrf(origin);
+    return this.identity.acceptInitialAdmin(body?.code, body?.password);
   }
   @Post("mfa/enroll")
   @HttpCode(200)

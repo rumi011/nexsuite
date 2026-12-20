@@ -262,6 +262,9 @@ function WorkspaceShell({
                 <Link href="/billing" className="ns-button ns-secondary">
                   Subscription billing
                 </Link>
+                <Link href="/initial-admin" className="ns-button ns-secondary">
+                  Initial company administrator
+                </Link>
               </section>
             )}
             <section className="ns-card ns-security-card">
