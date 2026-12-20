@@ -392,6 +392,12 @@ export async function verifyBrowser(
             "document.querySelector('h1')?.textContent === 'Initial company administrator' && document.querySelector('select')?.options.length > 1",
           ),
         );
+        await cdp("Page.navigate", { url: origin + "/team" });
+        await waitFor(() =>
+          evaluate(
+            "document.querySelector('h1')?.textContent === 'Company user seats' && document.querySelector('select')?.options.length > 1",
+          ),
+        );
         await cdp("Page.navigate", { url: origin + "/dashboard" });
         await waitFor(() =>
           evaluate(
@@ -399,6 +405,14 @@ export async function verifyBrowser(
           ),
         );
       } else {
+        await cdp("Page.navigate", { url: origin + "/team" });
+        await waitFor(() =>
+          evaluate(
+            role === "ADMIN"
+              ? "document.querySelector('h1')?.textContent === 'Company users' && document.querySelector('[role=alert]')?.textContent.includes('Live company access')"
+              : "location.pathname === '/dashboard' && document.querySelector('h1')?.textContent === 'Company overview'",
+          ),
+        );
         await cdp("Page.navigate", { url: origin + "/initial-admin" });
         await waitFor(() =>
           evaluate(

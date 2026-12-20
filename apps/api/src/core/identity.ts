@@ -571,16 +571,18 @@ export class IdentityService {
     });
   }
 
-  async acceptInitialAdmin(code: unknown, rawPassword: unknown) {
+  async acceptInitialAdmin(code: unknown, rawPassword: unknown, team = false) {
     const token = this.checkedToken(code);
     const password = this.checkedPassword(rawPassword);
     await this.rateLimit(digest("initial-admin-activation"), 30);
     const encoded = await hashPassword(password);
     try {
-      await this.db().query("SELECT authority.initial_admin_accept($1,$2)", [
-        token,
-        encoded,
-      ]);
+      await this.db().query(
+        team
+          ? "SELECT authority.team_accept($1,$2)"
+          : "SELECT authority.initial_admin_accept($1,$2)",
+        [token, encoded],
+      );
     } catch (error) {
       const state =
         error instanceof Error && "code" in error ? error.code : null;
@@ -590,6 +592,30 @@ export class IdentityService {
         );
       throw new ServiceUnavailableException(
         "Activation is temporarily unavailable.",
+      );
+    }
+  }
+
+  async teamQuery(sql: string, args: unknown[]) {
+    try {
+      return (await this.db().query(sql, args)).rows[0];
+    } catch (error) {
+      const state =
+        error instanceof Error && "code" in error ? error.code : null;
+      if (state === "42501")
+        throw new ForbiddenException(
+          "Live company authority or delegation is missing.",
+        );
+      if (state === "23505")
+        throw new ConflictException(
+          "Seat limit, conflicting account or stale access change.",
+        );
+      if (state === "23514")
+        throw new BadRequestException(
+          "That membership change is not supported.",
+        );
+      throw new ServiceUnavailableException(
+        "Company user authority is unavailable.",
       );
     }
   }

@@ -23,7 +23,7 @@ export async function verifyBilling({
   ).rows[0];
   const draft = await catalog("draft", {
     ...plan,
-    userLimit: 1,
+    userLimit: 2,
     name: "Billing verification monthly",
     effectiveFrom: today,
     effectiveTo: "2099-12-31",
@@ -227,6 +227,139 @@ export async function verifyBilling({
     403,
   );
 
+  const team = (operation, data = {}, as = memberCookie) =>
+    post("team", { operation, ...data }, as);
+  const inviteUser = (suffix) =>
+    team("INVITE", {
+      email: "team-" + suffix + "@example.invalid",
+      login: "team-" + suffix,
+      mobile: "+8801700000000",
+    });
+  const teamRequest = await request("team", { cookie: memberCookie });
+  assert.equal(teamRequest.status, 200);
+  assert.equal((await teamRequest.json()).seats.limit, 2);
+  assert.equal(
+    (await request("team?company=" + otherTenant, { cookie: memberCookie }))
+      .status,
+    403,
+  );
+  const foreign = (
+    await pool.query(
+      "SELECT id FROM identity.membership WHERE tenant_id<>$1 LIMIT 1",
+      [company],
+    )
+  ).rows[0].id;
+  assert.equal((await team("DISABLE", { id: foreign })).status, 403);
+  const attempts = await Promise.all([inviteUser("one"), inviteUser("two")]);
+  assert.deepEqual(attempts.map((result) => result.status).sort(), [201, 409]);
+  const holdTeam = await attempts.find((result) => result.ok).json();
+  assert.equal((await team("CANCEL", { id: holdTeam.id })).status, 201);
+  const newInvite = await inviteUser("accepted");
+  assert.equal(newInvite.status, 201);
+  const userToken = (await newInvite.json()).code;
+  const userPassword = auth.opaqueToken();
+  await pool.query(
+    "UPDATE authority.company_license SET suspended_at=clock_timestamp() WHERE company_id=$1",
+    [company],
+  );
+  assert.equal((await inviteUser("suspended")).status, 403);
+  assert.equal(
+    (await post("team/activate", { code: userToken, password: userPassword }))
+      .status,
+    403,
+  );
+  await pool.query(
+    "UPDATE authority.company_license SET suspended_at=NULL WHERE company_id=$1",
+    [company],
+  );
+  assert.equal(
+    (await post("team/activate", { code: userToken, password: userPassword }))
+      .status,
+    204,
+  );
+  assert.equal((await inviteUser("full")).status, 409);
+  const users = (await (await request("team", { cookie: memberCookie })).json())
+    .users;
+  const targetUser = users.find((user) => user.login === "team-accepted");
+  const grant = {
+    feature: "core-administration.license-summary",
+    action: "View",
+  };
+  const proposed = await team("REQUEST", {
+    id: targetUser.id,
+    role: "USER",
+    grants: [grant],
+  });
+  assert.equal(proposed.status, 201);
+  const changeId = (await proposed.json()).id;
+  assert.equal((await team("APPROVE", { company, id: changeId })).status, 403);
+  // Change the effective grant in the isolated fixture before checking the approval.
+  const currentTerm = (
+    await pool.query(
+      "SELECT entitlement FROM authority.license_term WHERE id=$1",
+      [issued.license.term],
+    )
+  ).rows[0].entitlement;
+  await pool.query(
+    "UPDATE authority.license_term SET entitlement=entitlement #- '{grants,core-administration.license-summary}' WHERE id=$1",
+    [issued.license.term],
+  );
+  assert.equal(
+    (await team("APPROVE", { company, id: changeId }, checkerCookie)).status,
+    403,
+  );
+  await pool.query(
+    "UPDATE authority.license_term SET entitlement=$2 WHERE id=$1",
+    [issued.license.term, currentTerm],
+  );
+  assert.equal(
+    (await team("APPROVE", { company, id: changeId }, checkerCookie)).status,
+    201,
+  );
+  const ordinaryLogin = await post("login", {
+    email: "team-accepted@example.invalid",
+    password: userPassword,
+  });
+  assert.equal(ordinaryLogin.status, 200);
+  const ordinary = ordinaryLogin.headers
+    .getSetCookie()
+    .map((value) => value.split(";")[0])
+    .join("; ");
+  assert.equal(
+    (await request("license-summary", { cookie: ordinary })).status,
+    200,
+  );
+  await pool.query(
+    "UPDATE authority.license_term SET entitlement=jsonb_set(entitlement,'{modules}',(entitlement->'modules') - 'core-administration') WHERE id=$1",
+    [issued.license.term],
+  );
+  assert.equal(
+    (await request("license-summary", { cookie: ordinary })).status,
+    403,
+  );
+  assert.equal((await request("team", { cookie: memberCookie })).status, 403);
+  await pool.query(
+    "UPDATE authority.license_term SET entitlement=$2 WHERE id=$1",
+    [issued.license.term, currentTerm],
+  );
+  assert.equal((await request("team", { cookie: ordinary })).status, 403);
+  assert.equal((await team("DISABLE", { id: targetUser.id })).status, 201);
+  assert.equal((await request("context", { cookie: ordinary })).status, 401);
+  assert.equal((await inviteUser("released")).status, 201);
+  const platformStatus = await request("team?company=" + company, {
+    cookie: checkerCookie,
+  });
+  assert.equal(
+    platformStatus.status,
+    200,
+    platformStatus.ok ? undefined : await platformStatus.text(),
+  );
+  const status = await platformStatus.json();
+  assert.deepEqual([status.seats.used, status.seats.reserved], [1, 1]);
+  assert.equal(status.users, undefined);
+  console.log(
+    "PASS scoped team last-seat race, release, suspended activation, revoked grant, protected approval and session revocation",
+  );
   const renewed = await command("ISSUE", { start: issued.invoices[0].ends_on });
   assert.equal(renewed.status, 201);
   const { id: renewal } = await renewed.json();

@@ -184,6 +184,7 @@ try {
           "012_password_login_policy",
           "013_subscription_billing",
           "014_initial_admin",
+          "015_company_users",
         ]) {
           await migrator.query(
             await readFile(

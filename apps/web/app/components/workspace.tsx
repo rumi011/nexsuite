@@ -265,6 +265,17 @@ function WorkspaceShell({
                 <Link href="/initial-admin" className="ns-button ns-secondary">
                   Initial company administrator
                 </Link>
+                <Link href="/team" className="ns-button ns-secondary">
+                  Company user seats
+                </Link>
+              </section>
+            )}
+            {context.realm === "company" && context.role === "ADMIN" && (
+              <section className="ns-card">
+                <h2>Company users</h2>
+                <Link href="/team" className="ns-button ns-secondary">
+                  Manage company users
+                </Link>
               </section>
             )}
             <section className="ns-card ns-security-card">
