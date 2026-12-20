@@ -77,12 +77,15 @@ export class CompanyLicenseController {
       operation !== "SUSPEND" &&
       operation !== "LIFT" &&
       operation !== "APPROVE" &&
+      operation !== "DISMISS" &&
       operation !== "EMERGENCY" &&
       operation !== "REVIEW_EMERGENCY"
     )
       throw new BadRequestException("Choose a license operation.");
     const proposing =
-      operation !== "APPROVE" && operation !== "REVIEW_EMERGENCY";
+      operation !== "APPROVE" &&
+      operation !== "DISMISS" &&
+      operation !== "REVIEW_EMERGENCY";
     if (
       proposing &&
       (typeof version !== "number" ||

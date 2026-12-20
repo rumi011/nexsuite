@@ -31,7 +31,7 @@ type Overview = {
     kind: Operation | "PAID";
     reason: string;
     approved_at: string | null;
-    independent: boolean;
+    dismissed_at: string | null;
   }[];
   emergencies: {
     id: string;
@@ -39,7 +39,6 @@ type Overview = {
     review_due_at: string;
     reviewed_at: string | null;
     confirmed: boolean | null;
-    independent: boolean;
     overdue: boolean;
   }[];
 };
@@ -112,7 +111,7 @@ export function LicenseView() {
 
   async function send(
     id: string,
-    action: "APPROVE" | "REVIEW_EMERGENCY" | Operation,
+    action: "APPROVE" | "DISMISS" | "REVIEW_EMERGENCY" | Operation,
     form?: FormData,
     confirmed?: boolean,
   ) {
@@ -147,8 +146,8 @@ export function LicenseView() {
         action === "REVIEW_EMERGENCY"
           ? "Review recorded. Suspension remains in effect."
           : action === "APPROVE"
-            ? "Change approved."
-            : "Request submitted for independent approval.",
+            ? "Existing request applied."
+            : "License action saved.",
       );
     } catch (failure) {
       setError(
@@ -195,7 +194,7 @@ export function LicenseView() {
         <section className="ns-card ns-empty">
           <p>
             Select a company to review its license, submit changes, or act on
-            pending approvals.
+            license history.
           </p>
         </section>
       )}
@@ -253,7 +252,7 @@ export function LicenseView() {
               <textarea name="reason" required maxLength={500} />
             </Field>
 
-            <Button disabled={saving}>Request approval</Button>
+            <Button disabled={saving}>Apply license change</Button>
           </form>
         </section>
       )}
@@ -268,41 +267,29 @@ export function LicenseView() {
                   Review due {new Date(item.review_due_at).toLocaleString()}
                 </p>
                 {item.overdue && (
-                  <Feedback error>Independent review deadline missed.</Feedback>
+                  <Feedback error>Historical review deadline missed.</Feedback>
                 )}
                 {item.reviewed_at ? (
                   <p>{item.confirmed ? "Confirmed" : "Rejected"}</p>
                 ) : (
-                  item.independent && (
-                    <>
-                      <Button
-                        disabled={saving}
-                        onClick={() =>
-                          void send(
-                            item.id,
-                            "REVIEW_EMERGENCY",
-                            undefined,
-                            true,
-                          )
-                        }
-                      >
-                        Confirm
-                      </Button>
-                      <Button
-                        disabled={saving}
-                        onClick={() =>
-                          void send(
-                            item.id,
-                            "REVIEW_EMERGENCY",
-                            undefined,
-                            false,
-                          )
-                        }
-                      >
-                        Reject
-                      </Button>
-                    </>
-                  )
+                  <>
+                    <Button
+                      disabled={saving}
+                      onClick={() =>
+                        void send(item.id, "REVIEW_EMERGENCY", undefined, true)
+                      }
+                    >
+                      Confirm
+                    </Button>
+                    <Button
+                      disabled={saving}
+                      onClick={() =>
+                        void send(item.id, "REVIEW_EMERGENCY", undefined, false)
+                      }
+                    >
+                      Reject
+                    </Button>
+                  </>
                 )}
               </li>
             ))}
@@ -320,15 +307,28 @@ export function LicenseView() {
                     ? "Paid subscription"
                     : operations[change.kind]}
                 </strong>{" "}
-                · {change.approved_at ? "Approved" : "Pending approval"}
+                ·{" "}
+                {change.approved_at
+                  ? "Applied"
+                  : change.dismissed_at
+                    ? "Dismissed"
+                    : "Existing pending request"}
                 <p>{change.reason}</p>
-                {!change.approved_at && change.independent && (
-                  <Button
-                    disabled={saving}
-                    onClick={() => void send(change.id, "APPROVE")}
-                  >
-                    Approve
-                  </Button>
+                {!change.approved_at && !change.dismissed_at && (
+                  <>
+                    <Button
+                      disabled={saving}
+                      onClick={() => void send(change.id, "APPROVE")}
+                    >
+                      Apply request
+                    </Button>
+                    <Button
+                      disabled={saving}
+                      onClick={() => void send(change.id, "DISMISS")}
+                    >
+                      Dismiss request
+                    </Button>
+                  </>
                 )}
               </li>
             ))}

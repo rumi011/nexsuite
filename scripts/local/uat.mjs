@@ -15,12 +15,7 @@ import {
 const container = "nexsuite-local-uat-postgres";
 const origin = "http://127.0.0.1:3120";
 const email = "admin@nexsuite.local";
-const checkerEmail = "checker@nexsuite.local";
-const resetEmail = process.argv.includes("--reset-admin")
-  ? email
-  : process.argv.includes("--reset-checker")
-    ? checkerEmail
-    : null;
+const resetEmail = process.argv.includes("--reset-admin") ? email : null;
 const docker = (args, env = {}) =>
   execFileSync("docker", args, {
     encoding: "utf8",
@@ -166,9 +161,7 @@ try {
     ]);
     await db.query("COMMIT");
   }
-  for (const accountEmail of resetEmail
-    ? [resetEmail]
-    : [email, checkerEmail]) {
+  for (const accountEmail of resetEmail ? [resetEmail] : [email]) {
     const existingAdmin = (
       await db.query(
         "SELECT c.id FROM identity.credential c JOIN authority.platform_user p ON p.id=c.platform_user_id WHERE p.email=$1",

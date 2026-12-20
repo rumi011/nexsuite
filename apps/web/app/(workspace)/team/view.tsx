@@ -92,13 +92,7 @@ export function TeamView({ platform }: { platform: boolean }) {
         );
       if (result.code)
         setLink(location.origin + "/activate-admin#team." + result.code);
-      setNotice(
-        operation === "REQUEST"
-          ? "Access request " +
-              result.id +
-              " submitted for independent approval."
-          : "User action saved.",
-      );
+      setNotice("User action saved.");
       setEdit("");
       setRevision((value) => value + 1);
     } catch (failure) {
@@ -123,7 +117,7 @@ export function TeamView({ platform }: { platform: boolean }) {
         title={platform ? "Company user seats" : "Company users"}
         description={
           platform
-            ? "Review capacity and independently approve access requests."
+            ? "Review licensed seat capacity and existing access requests."
             : "Manage memberships and request licensed access."
         }
       />
@@ -289,7 +283,7 @@ export function TeamView({ platform }: { platform: boolean }) {
                         onSubmit={(event) => {
                           event.preventDefault();
                           const form = new FormData(event.currentTarget);
-                          void command("REQUEST", {
+                          void command("APPLY", {
                             id: user.id,
                             role: form.get("role"),
                             grants: form
@@ -322,7 +316,7 @@ export function TeamView({ platform }: { platform: boolean }) {
                             {grant.module} · {grant.feature} · {grant.action}
                           </label>
                         ))}
-                        <Button disabled={busy}>Submit for approval</Button>
+                        <Button disabled={busy}>Save access</Button>
                       </form>
                     )}
                   </>
@@ -337,10 +331,9 @@ export function TeamView({ platform }: { platform: boolean }) {
           )}
         </section>
       )}
-      {data?.changes && (
+      {Boolean(data?.changes?.length) && data?.changes && (
         <section className="ns-card">
-          <h2>Pending access approvals</h2>
-          {data.changes.length === 0 && <p>No access requests are pending.</p>}
+          <h2>Existing access requests</h2>
           {data.changes.map((change) => (
             <div key={change.id}>
               <p>
@@ -357,7 +350,13 @@ export function TeamView({ platform }: { platform: boolean }) {
                 disabled={!writable || busy}
                 onClick={() => void command("APPROVE", { id: change.id })}
               >
-                Approve access
+                Apply request
+              </Button>
+              <Button
+                disabled={busy}
+                onClick={() => void command("DISMISS", { id: change.id })}
+              >
+                Dismiss request
               </Button>
             </div>
           ))}

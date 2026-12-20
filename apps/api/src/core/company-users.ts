@@ -80,7 +80,7 @@ export class CompanyUsersController {
     const body = raw as Record<string, unknown>;
     const operation = field(
       body.operation,
-      /^(INVITE|CANCEL|DISABLE|RESTORE|REQUEST|APPROVE)$/,
+      /^(INVITE|CANCEL|DISABLE|RESTORE|APPLY|APPROVE|DISMISS)$/,
       10,
     );
     const payload: Record<string, unknown> = {};
@@ -98,7 +98,7 @@ export class CompanyUsersController {
     } else {
       payload.id = field(body.id, uuid, 36);
     }
-    if (operation === "REQUEST") {
+    if (operation === "APPLY") {
       payload.role = field(body.role, /^(USER|ADMIN)$/, 5);
       if (!Array.isArray(body.grants) || body.grants.length > 64)
         throw new BadRequestException("Choose valid grants.");
@@ -112,7 +112,7 @@ export class CompanyUsersController {
         };
       });
     }
-    if (operation === "APPROVE")
+    if (operation === "APPROVE" || operation === "DISMISS")
       payload.company = field(body.company, uuid, 36);
     const result = await this.identity.teamQuery(
       "SELECT authority.team_command($1,$2,$3) AS id",

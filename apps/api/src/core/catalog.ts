@@ -12,14 +12,7 @@ import { digest } from "./auth-crypto";
 import { CompanyRegistry } from "./company-registry";
 import { loadAppConfig } from "./config";
 
-const operations = [
-  "module",
-  "feature",
-  "draft",
-  "approve",
-  "publish",
-  "retire",
-];
+const operations = ["module", "feature", "draft", "publish", "retire"];
 const terms = ["ONE_TIME", "MONTHLY", "YEARLY"];
 const kinds = [
   "LICENSE",

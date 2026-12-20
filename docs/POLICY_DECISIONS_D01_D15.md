@@ -23,3 +23,8 @@
 ### Current login policy — Product Owner amendment
 
 NexSuite sign-in uses email and password without MFA enrollment or a second factor for now. Password hashing, throttling, security logging, revocation, tenant isolation and maker-checker requirements remain. This supersedes earlier MFA requirements for ordinary sign-in in the 01B and 01E evidence. D09 emergency suspension initiation is disabled until the Product Owner approves a replacement step-up control. Existing emergency review and normal independently approved suspension remain available.
+
+
+### Product Owner amendment ? single-admin operation
+
+Mandatory maker?checker is suspended for plan publication, trial and paid license changes, ordinary suspension/lifting, initial Company Admin provisioning, and delegated company user management. The authorized administrator records their own actions. Paid activation and renewal still require explicitly confirmed receipt or approved-credit evidence covering the invoice; recording is not confirmation. Live authorization, tenant isolation, quota, audit, and outbox requirements remain in force. Existing approval history remains intact; pending requests are not applied automatically and require an explicit authorized decision. The MFA-dependent emergency initiation remains disabled pending a replacement step-up policy; historical emergency reviews are explicitly resolved without automatically lifting a hold.

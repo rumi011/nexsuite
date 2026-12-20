@@ -9,7 +9,6 @@ export async function verifyBilling({
   request,
   post,
   platformCookie,
-  checkerCookie,
   otherTenant,
   companyCookie,
 }) {
@@ -46,14 +45,7 @@ export async function verifyBilling({
   });
   assert.equal(draft.status, 201);
   const { id: planId } = await draft.json();
-  assert.equal(
-    (await catalog("approve", { id: planId }, checkerCookie)).status,
-    201,
-  );
-  assert.equal(
-    (await catalog("publish", { id: planId }, checkerCookie)).status,
-    201,
-  );
+  assert.equal((await catalog("publish", { id: planId })).status, 201);
   const command = (operation, data, as = platformCookie) =>
     post("billing", { company, id: randomUUID(), operation, ...data }, as);
   const overview = async () => {
@@ -92,27 +84,19 @@ export async function verifyBilling({
     ).status,
     201,
   );
-  assert.equal((await command("REQUEST", { invoice })).status, 400);
-  assert.equal(
-    (await command("APPROVE", { invoice }, checkerCookie)).status,
-    403,
-  );
-  assert.equal((await command("VERIFY", { invoice, id: receipt })).status, 403);
+  assert.equal((await command("APPROVE", { invoice })).status, 400);
   assert.equal(
     (
       await command(
         "VERIFY",
         { invoice, id: receipt, company: otherTenant },
-        checkerCookie,
+        platformCookie,
       )
     ).status,
     403,
   );
-  assert.equal(
-    (await command("VERIFY", { invoice, id: receipt }, checkerCookie)).status,
-    201,
-  );
-  assert.equal((await command("REQUEST", { invoice })).status, 400);
+  assert.equal((await command("VERIFY", { invoice, id: receipt })).status, 201);
+  assert.equal((await command("APPROVE", { invoice })).status, 400);
   assert.equal((await overview()).license.state, "PENDING");
   const credit = randomUUID();
   assert.equal(
@@ -129,23 +113,15 @@ export async function verifyBilling({
     ).status,
     201,
   );
-  assert.equal(
-    (await command("VERIFY", { invoice, id: credit }, checkerCookie)).status,
-    201,
-  );
-  assert.equal((await command("REQUEST", { invoice })).status, 201);
-  assert.equal((await command("APPROVE", { invoice })).status, 403);
+  assert.equal((await command("VERIFY", { invoice, id: credit })).status, 201);
   assert.equal((await overview()).license.state, "PENDING");
-  const approved = await command("APPROVE", { invoice }, checkerCookie);
+  const approved = await command("APPROVE", { invoice });
   assert.equal(
     approved.status,
     201,
     approved.ok ? undefined : await approved.text(),
   );
-  assert.equal(
-    (await command("APPROVE", { invoice }, checkerCookie)).status,
-    201,
-  );
+  assert.equal((await command("APPROVE", { invoice })).status, 201);
   const issued = await overview();
   assert.equal(issued.license.state, "ACTIVE");
   assert.equal(issued.license.version, 1);
@@ -162,16 +138,12 @@ export async function verifyBilling({
   assert.equal((await invite("CANCEL", { id: cancelled })).status, 201);
   const held = await reserve();
   assert.equal(held.status, 201);
-  const { id: hold } = await held.json();
-  assert.equal((await invite("APPROVE", { id: hold })).status, 403);
+  const { id: hold, code } = await held.json();
+  assert.ok(code);
   assert.equal(
-    (await invite("APPROVE", { id: hold, company: otherTenant }, checkerCookie))
-      .status,
+    (await invite("CANCEL", { id: hold, company: otherTenant })).status,
     403,
   );
-  const approvedInvite = await invite("APPROVE", { id: hold }, checkerCookie);
-  assert.equal(approvedInvite.status, 201);
-  const { code } = await approvedInvite.json();
   await pool.query(
     "UPDATE authority.company_license SET suspended_at=clock_timestamp() WHERE company_id=$1",
     [company],
@@ -219,7 +191,7 @@ export async function verifyBilling({
     1,
   );
   console.log(
-    "PASS initial-admin last-seat race, cancellation, independent approval, suspension, single-use activation and tenant-scoped sign-in",
+    "PASS initial-admin last-seat race, cancellation, direct issuance, suspension, single-use activation and tenant-scoped sign-in",
   );
   assert.equal(
     (await request("billing?company=" + otherTenant, { cookie: memberCookie }))
@@ -285,15 +257,22 @@ export async function verifyBilling({
     feature: "core-administration.license-summary",
     action: "View",
   };
-  const proposed = await team("REQUEST", {
-    id: targetUser.id,
-    role: "USER",
-    grants: [grant],
-  });
-  assert.equal(proposed.status, 201);
-  const changeId = (await proposed.json()).id;
-  assert.equal((await team("APPROVE", { company, id: changeId })).status, 403);
-  // Change the effective grant in the isolated fixture before checking the approval.
+  const assignment = { id: targetUser.id, role: "USER", grants: [grant] };
+  const changeId = randomUUID();
+  await pool.query(
+    "INSERT INTO authority.company_user_change(id,company_id,target,maker,expected,role,grants) SELECT $1,$2,id,(SELECT id FROM identity.membership WHERE tenant_id=$2 AND role='ADMIN'),version,'USER',$4 FROM identity.membership WHERE tenant_id=$2 AND id=$3",
+    [changeId, company, targetUser.id, JSON.stringify([grant])],
+  );
+  assert.equal((await team("DISMISS", { company, id: changeId })).status, 403);
+  assert.equal(
+    (await team("DISMISS", { company, id: changeId }, platformCookie)).status,
+    201,
+  );
+  assert.equal(
+    (await team("APPROVE", { company, id: changeId }, platformCookie)).status,
+    403,
+  );
+  // Remove an effective grant to ensure direct assignment fails closed.
   const currentTerm = (
     await pool.query(
       "SELECT entitlement FROM authority.license_term WHERE id=$1",
@@ -304,18 +283,12 @@ export async function verifyBilling({
     "UPDATE authority.license_term SET entitlement=entitlement #- '{grants,core-administration.license-summary}' WHERE id=$1",
     [issued.license.term],
   );
-  assert.equal(
-    (await team("APPROVE", { company, id: changeId }, checkerCookie)).status,
-    403,
-  );
+  assert.equal((await team("APPLY", assignment)).status, 403);
   await pool.query(
     "UPDATE authority.license_term SET entitlement=$2 WHERE id=$1",
     [issued.license.term, currentTerm],
   );
-  assert.equal(
-    (await team("APPROVE", { company, id: changeId }, checkerCookie)).status,
-    201,
-  );
+  assert.equal((await team("APPLY", assignment)).status, 201);
   const ordinaryLogin = await post("login", {
     email: "team-accepted@example.invalid",
     password: userPassword,
@@ -347,7 +320,7 @@ export async function verifyBilling({
   assert.equal((await request("context", { cookie: ordinary })).status, 401);
   assert.equal((await inviteUser("released")).status, 201);
   const platformStatus = await request("team?company=" + company, {
-    cookie: checkerCookie,
+    cookie: platformCookie,
   });
   assert.equal(
     platformStatus.status,
@@ -358,7 +331,7 @@ export async function verifyBilling({
   assert.deepEqual([status.seats.used, status.seats.reserved], [1, 1]);
   assert.equal(status.users, undefined);
   console.log(
-    "PASS scoped team last-seat race, release, suspended activation, revoked grant, protected approval and session revocation",
+    "PASS scoped team last-seat race, release, suspended activation, revoked grant, direct assignment and session revocation",
   );
   const renewed = await command("ISSUE", { start: issued.invoices[0].ends_on });
   assert.equal(renewed.status, 201);
@@ -389,16 +362,12 @@ export async function verifyBilling({
       await command(
         "VERIFY",
         { invoice: renewal, id: renewalCredit },
-        checkerCookie,
+        platformCookie,
       )
     ).status,
     201,
   );
-  assert.equal((await command("REQUEST", { invoice: renewal })).status, 201);
-  assert.equal(
-    (await command("APPROVE", { invoice: renewal }, checkerCookie)).status,
-    201,
-  );
+  assert.equal((await command("APPROVE", { invoice: renewal })).status, 201);
   const scheduled = await overview();
   assert.equal(scheduled.license.term, issued.license.term);
   assert.equal(scheduled.license.version, 2);
@@ -413,6 +382,6 @@ export async function verifyBilling({
     [{ count: 2 }],
   );
   console.log(
-    "PASS invoice pricing, verified receipt and credit, independent activation, scheduled renewal and cross-company denial",
+    "PASS invoice pricing, verified receipt and credit, direct activation, scheduled renewal and cross-company denial",
   );
 }

@@ -147,7 +147,6 @@ export class SubscriptionBillingController {
       operation !== "ISSUE" &&
       operation !== "RECORD" &&
       operation !== "VERIFY" &&
-      operation !== "REQUEST" &&
       operation !== "APPROVE"
     )
       throw new BadRequestException("Choose a supported billing action.");

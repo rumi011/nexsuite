@@ -127,7 +127,7 @@ export function CatalogView() {
         const error = await response.json().catch(() => null);
         throw new Error(
           response.status === 403
-            ? "Your account cannot perform this transition. Approval requires an independent administrator."
+            ? "Your account cannot perform this transition."
             : typeof error?.message === "string"
               ? error.message
               : "Unable to save.",
@@ -632,20 +632,12 @@ export function CatalogView() {
                             disabled={busy}
                             onClick={() =>
                               void command(
-                                p.status === "DRAFT"
-                                  ? "approve"
-                                  : p.status === "APPROVED"
-                                    ? "publish"
-                                    : "retire",
+                                p.status === "PUBLISHED" ? "retire" : "publish",
                                 { id: p.id },
                               )
                             }
                           >
-                            {p.status === "DRAFT"
-                              ? "Approve"
-                              : p.status === "APPROVED"
-                                ? "Publish"
-                                : "Retire"}
+                            {p.status === "PUBLISHED" ? "Retire" : "Publish"}
                           </Button>
                         )}
                       </td>

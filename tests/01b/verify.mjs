@@ -704,26 +704,7 @@ export async function verifyAuth(
     const draft = await catalog("draft", plan);
     assert.equal(draft.status, 201);
     const draftId = (await draft.json()).id;
-    assert.equal((await catalog("approve", { id: draftId })).status, 403);
-    const checker = await provision(
-      "plan-reviewer@local.invalid",
-      "platform",
-      "SUPER_ADMIN",
-    );
-    const reviewer = await login({
-      ...checker.account,
-      code: primitives.totp(checker.secret, Math.floor(Date.now() / 30000)),
-    });
-    assert.equal(reviewer.status, 200);
-    const checkerCookie = cookie(reviewer);
-    assert.equal(
-      (await catalog("approve", { id: draftId }, checkerCookie)).status,
-      201,
-    );
-    assert.equal(
-      (await catalog("publish", { id: draftId }, checkerCookie)).status,
-      201,
-    );
+    assert.equal((await catalog("publish", { id: draftId })).status, 201);
     const published = (await (await readCatalog()).json()).plans.find(
       (p) => p.id === draftId,
     );
@@ -735,7 +716,6 @@ export async function verifyAuth(
       request,
       post,
       platformCookie,
-      checkerCookie,
       otherTenant,
       companyCookie: first,
     });
@@ -758,20 +738,10 @@ export async function verifyAuth(
       (await license({ ...trial, startsOn: "2031-02-29" })).status,
       400,
     );
-    assert.equal((await license(trial)).status, 201);
-    const approveTrial = {
-      id: trial.id,
-      company: tenant,
-      operation: "APPROVE",
-    };
-    assert.equal((await license(approveTrial)).status, 403);
-    const approved = await Promise.all([
-      license(approveTrial, checkerCookie),
-      license(approveTrial, checkerCookie),
-    ]);
+    const applied = await Promise.all([license(trial), license(trial)]);
     assert.deepEqual(
       await Promise.all(
-        approved.map(async (response) => {
+        applied.map(async (response) => {
           assert.equal(response.status, 201);
           return response.json();
         }),
@@ -781,11 +751,41 @@ export async function verifyAuth(
     assert.equal((await facts()).facts.state, "SCHEDULED");
     assert.equal((await facts(otherTenant)).facts.state, "PENDING");
     const overlapping = { ...trial, id: randomUUID(), version: 1 };
-    assert.equal((await license(overlapping)).status, 201);
+    assert.equal((await license(overlapping)).status, 409);
+    const legacyRequest = randomUUID();
+    await pool.query(
+      "INSERT INTO authority.license_change(id,company_id,kind,expected_version,reason,maker) SELECT $1,$2,'SUSPEND',1,'Historical request',maker FROM authority.license_change WHERE id=$3",
+      [legacyRequest, tenant, trial.id],
+    );
     assert.equal(
-      (await license({ ...approveTrial, id: overlapping.id }, checkerCookie))
-        .status,
-      409,
+      (
+        await license({
+          id: legacyRequest,
+          company: otherTenant,
+          operation: "DISMISS",
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      (
+        await license({
+          id: legacyRequest,
+          company: tenant,
+          operation: "DISMISS",
+        })
+      ).status,
+      201,
+    );
+    assert.equal(
+      (
+        await license({
+          id: legacyRequest,
+          company: tenant,
+          operation: "APPROVE",
+        })
+      ).status,
+      403,
     );
     const suspend = {
       id: randomUUID(),
@@ -795,11 +795,6 @@ export async function verifyAuth(
       reason: "Synthetic suspension",
     };
     assert.equal((await license(suspend)).status, 201);
-    assert.equal(
-      (await license({ ...approveTrial, id: suspend.id }, checkerCookie))
-        .status,
-      201,
-    );
     assert.equal((await facts()).facts.state, "SUSPENDED");
     const lift = {
       ...suspend,
@@ -808,10 +803,6 @@ export async function verifyAuth(
       id: randomUUID(),
     };
     assert.equal((await license(lift)).status, 201);
-    assert.equal(
-      (await license({ ...approveTrial, id: lift.id }, checkerCookie)).status,
-      201,
-    );
     assert.equal((await facts()).facts.state, "SCHEDULED");
     const issued = await pool.query(
       "SELECT (SELECT count(*)::int FROM authority.license_outbox WHERE company_id=$1) AS events, (SELECT count(*)::int FROM authority.license_term WHERE company_id=$1) AS terms",
@@ -827,7 +818,7 @@ export async function verifyAuth(
     assert.equal((await license(emergency)).status, 403);
     console.log("PASS emergency suspension is disabled by policy");
     console.log(
-      "PASS company license trial scheduling, independent approval, duplicate approval race, overlap and suspension",
+      "PASS company license trial scheduling, direct issuance, duplicate request race, overlap and suspension",
     );
     const next = await catalog("draft", {
       ...plan,
@@ -837,14 +828,7 @@ export async function verifyAuth(
     });
     assert.equal(next.status, 201);
     const nextId = (await next.json()).id;
-    assert.equal(
-      (await catalog("approve", { id: nextId }, checkerCookie)).status,
-      201,
-    );
-    assert.equal(
-      (await catalog("publish", { id: nextId }, checkerCookie)).status,
-      409,
-    );
+    assert.equal((await catalog("publish", { id: nextId })).status, 409);
     assert.equal(
       (
         await catalog("draft", {
@@ -864,10 +848,7 @@ export async function verifyAuth(
       ).status,
       201,
     );
-    assert.equal(
-      (await catalog("retire", { id: draftId }, checkerCookie)).status,
-      201,
-    );
+    assert.equal((await catalog("retire", { id: draftId })).status, 201);
     const retained = (await (await readCatalog()).json()).plans.find(
       (p) => p.id === draftId,
     );
@@ -890,9 +871,9 @@ export async function verifyAuth(
     });
     assert.equal(legacyDraft.status, 201);
     const legacyId = (await legacyDraft.json()).id;
-    assert.equal(
-      (await catalog("approve", { id: legacyId }, checkerCookie)).status,
-      201,
+    await pool.query(
+      "UPDATE authority.plan_version SET status = 'APPROVED', checker = maker WHERE id = $1",
+      [legacyId],
     );
     assert.equal(
       (
@@ -905,13 +886,10 @@ export async function verifyAuth(
       ).status,
       201,
     );
-    assert.equal(
-      (await catalog("publish", { id: legacyId }, checkerCookie)).status,
-      400,
-    );
+    assert.equal((await catalog("publish", { id: legacyId })).status, 400);
 
     console.log(
-      "PASS SRS 3.47 catalog, required dependencies, grants, fee terms, maker-checker, overlap and immutable version history",
+      "PASS SRS 3.47 catalog, required dependencies, grants, fee terms, direct publication, overlap and immutable version history",
     );
 
     const restrictedPlatform = runtimePool.createRolePool({

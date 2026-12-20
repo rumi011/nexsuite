@@ -27,7 +27,6 @@ type Funding = {
   date: string;
   amount: string;
   verified: boolean;
-  independent: boolean;
   unallocated: string | null;
 };
 type Invoice = {
@@ -40,7 +39,6 @@ type Invoice = {
   outstanding: string;
   applied: boolean;
   requested: boolean;
-  independent: boolean;
   lines: { kind: string; fee: string; tax: string; total: string }[];
   evidence: Funding[];
 };
@@ -49,7 +47,7 @@ type Billing = {
   license: { state: string; nextStart: string | null };
   invoices: Invoice[];
 };
-type Command = "ISSUE" | "RECORD" | "VERIFY" | "REQUEST" | "APPROVE";
+type Command = "ISSUE" | "RECORD" | "VERIFY" | "APPROVE";
 
 async function request<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(base + path, { cache: "no-store", signal });
@@ -118,9 +116,11 @@ export function BillingView() {
         );
       }
       if (operation === "RECORD")
-        setNotice("Evidence recorded. An independent verifier must check it.");
+        setNotice(
+          "Evidence recorded. Confirm it against the receipt or approved credit before activation.",
+        );
       else if (operation === "APPROVE")
-        setNotice("Paid license term approved.");
+        setNotice("Paid license term activated or scheduled.");
       else setNotice("Billing action saved.");
       setRevision((value) => value + 1);
     } catch (failure) {
@@ -147,7 +147,7 @@ export function BillingView() {
       <PageHeading
         parent="Platform"
         title="Subscription billing"
-        description="Issue invoices, verify funding and approve paid license terms."
+        description="Issue invoices, confirm payment evidence and activate paid terms."
       />
       {error && <Feedback error>{error}</Feedback>}
       {notice && <Feedback>{notice}</Feedback>}
@@ -226,7 +226,7 @@ export function BillingView() {
               {invoice.starts_on} to {invoice.ends_on ?? "perpetual"} ·{" "}
               {invoice.currency} {invoice.total} ·{" "}
               {invoice.applied
-                ? "License approved"
+                ? "License activated"
                 : funded
                   ? "Funded"
                   : "Outstanding " + invoice.outstanding}
@@ -248,7 +248,7 @@ export function BillingView() {
                       {item.amount} ·{" "}
                       {item.verified ? "Verified" : "Unverified"}
                     </p>
-                    {!item.verified && item.independent && !invoice.applied && (
+                    {!item.verified && !invoice.applied && (
                       <Button
                         disabled={busy}
                         onClick={() =>
@@ -258,7 +258,7 @@ export function BillingView() {
                           })
                         }
                       >
-                        Verify funding
+                        Confirm evidence
                       </Button>
                     )}
                   </li>
@@ -303,29 +303,14 @@ export function BillingView() {
                 <Button disabled={busy}>Record evidence</Button>
               </form>
             )}
-            {!invoice.applied &&
-              funded &&
-              (!invoice.requested || !invoice.independent) && (
-                <Button
-                  disabled={busy}
-                  onClick={() => void send("REQUEST", { invoice: invoice.id })}
-                >
-                  {invoice.requested
-                    ? "Refresh approval request"
-                    : "Request license approval"}
-                </Button>
-              )}
-            {!invoice.applied &&
-              funded &&
-              invoice.requested &&
-              invoice.independent && (
-                <Button
-                  disabled={busy}
-                  onClick={() => void send("APPROVE", { invoice: invoice.id })}
-                >
-                  Approve paid term
-                </Button>
-              )}
+            {!invoice.applied && funded && (
+              <Button
+                disabled={busy}
+                onClick={() => void send("APPROVE", { invoice: invoice.id })}
+              >
+                Activate paid term
+              </Button>
+            )}
           </section>
         );
       })}

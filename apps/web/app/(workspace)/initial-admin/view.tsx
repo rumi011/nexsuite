@@ -19,7 +19,6 @@ type Details = {
     id: string;
     expires_at: string;
     status: string;
-    independent: boolean;
   }[];
 };
 
@@ -98,7 +97,7 @@ export function InitialAdminView() {
       <PageHeading
         parent="Platform"
         title="Initial company administrator"
-        description="Reserve a licensed seat and approve an activation invitation."
+        description="Reserve a licensed seat and issue an activation invitation."
       />
       {error && <Feedback error>{error}</Feedback>}
       <CompanyPicker
@@ -134,7 +133,7 @@ export function InitialAdminView() {
           )}
           {!eligible && (
             <p>
-              Assign and approve a published plan first in{" "}
+              Apply a license from a published plan first in{" "}
               <Link href="/licenses">Company licenses</Link> or{" "}
               <Link href="/billing">Subscription billing</Link>.
             </p>
@@ -144,7 +143,7 @@ export function InitialAdminView() {
               <Field label="Admin contact phone">
                 <input name="mobile" type="tel" maxLength={20} required />
               </Field>
-              <Button disabled={busy}>Reserve admin seat</Button>
+              <Button disabled={busy}>Invite initial admin</Button>
             </form>
           )}
           {details.invites.map((item) => (
@@ -153,12 +152,12 @@ export function InitialAdminView() {
                 <StatusBadge state={item.status} /> · Expires{" "}
                 {new Date(item.expires_at).toLocaleString()}
               </p>
-              {item.status === "Reserved" && item.independent && (
+              {item.status === "Reserved" && (
                 <Button
                   disabled={busy || !eligible}
                   onClick={() => void send("APPROVE", { id: item.id })}
                 >
-                  Approve invitation
+                  Issue existing invitation
                 </Button>
               )}
               {["Reserved", "Invited"].includes(item.status) && (

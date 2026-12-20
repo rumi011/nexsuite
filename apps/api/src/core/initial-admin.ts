@@ -70,7 +70,8 @@ export class InitialAdminController {
       (typeof mobile !== "string" || !/^\+?[0-9]{7,19}$/.test(mobile))
     )
       throw new BadRequestException("Enter a valid contact phone number.");
-    const code = operation === "APPROVE" ? opaqueToken() : null;
+    const code =
+      operation === "APPROVE" || operation === "RESERVE" ? opaqueToken() : null;
     const result = await this.registry.query(
       "SELECT authority.initial_admin_command($1,$2,$3,$4,$5,$6) AS id",
       [
