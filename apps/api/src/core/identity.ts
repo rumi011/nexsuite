@@ -47,11 +47,24 @@ type Login = { email?: unknown; password?: unknown; membership?: unknown };
 export class IdentityService {
   private readonly pool: Pool | undefined;
   private readonly key: Buffer | undefined;
+  private readonly operationsPool: Pool | undefined;
   private dummy?: Promise<string>;
   private licenseStreams = 0;
   constructor() {
     const url = process.env.NEX_IDENTITY_DATABASE_URL;
     const key = process.env.NEX_MFA_KEY;
+    const tenantUrl = process.env.NEX_TENANT_DATABASE_URL;
+    if (tenantUrl && new URL(tenantUrl).username === "tenant_runtime") {
+      this.operationsPool = new Pool({
+        connectionString: tenantUrl,
+        max: 4,
+        connectionTimeoutMillis: 1500,
+        statement_timeout: 3000,
+      });
+      this.operationsPool.on("error", () =>
+        console.error("Tenant operations database connection lost"),
+      );
+    }
     if (url && key && /^[a-f0-9]{64}$/i.test(key)) {
       this.pool = new Pool({
         connectionString: url,
@@ -66,7 +79,7 @@ export class IdentityService {
     }
   }
   async onModuleDestroy() {
-    await this.pool?.end();
+    await Promise.all([this.pool?.end(), this.operationsPool?.end()]);
   }
   private db() {
     if (!this.pool) throw new ServiceUnavailableException();
@@ -244,10 +257,18 @@ export class IdentityService {
       );
       const license = result.rows[0]?.license;
       if (!license) throw new UnauthorizedException();
-      const decision = await this.licenseSummaryDecision(access);
-      return decision?.denial === null
-        ? { ...context, license, licenseSummary: true }
-        : { ...context, license };
+      const [decision, operations] = await Promise.all([
+        this.licenseSummaryDecision(access),
+        session.role === "ADMIN" && this.operationsPool
+          ? this.operationsQuery(access, "CAPABILITIES", {})
+          : undefined,
+      ]);
+      return {
+        ...context,
+        license,
+        ...(decision?.denial === null ? { licenseSummary: true } : {}),
+        ...(operations?.value?.length ? { operations: true } : {}),
+      };
     } catch (error) {
       if (error instanceof UnauthorizedException) throw error;
       throw new ServiceUnavailableException(
@@ -592,6 +613,43 @@ export class IdentityService {
         );
       throw new ServiceUnavailableException(
         "Activation is temporarily unavailable.",
+      );
+    }
+  }
+
+  async operationsQuery(token: string, operation: string, body: object) {
+    if (!this.operationsPool)
+      throw new ServiceUnavailableException(
+        "Company operations are unavailable.",
+      );
+    try {
+      return (
+        await this.operationsPool.query(
+          "SELECT authority.operations_command($1,$2,$3) AS value",
+          [token, operation, body],
+        )
+      ).rows[0];
+    } catch (error) {
+      const state =
+        error instanceof Error && "code" in error ? error.code : null;
+      if (state === "42501")
+        throw new ForbiddenException(
+          "This action requires a licensed Company Admin.",
+        );
+      if (state === "23505")
+        throw new ConflictException(
+          "A duplicate exists or the licensed branch limit has been reached.",
+        );
+      if (
+        typeof state === "string" &&
+        (state.startsWith("22") || ["23502", "23503", "23514"].includes(state))
+      ) {
+        throw new BadRequestException(
+          "Check the required fields, dates, and active company records.",
+        );
+      }
+      throw new ServiceUnavailableException(
+        "Company operations are unavailable.",
       );
     }
   }

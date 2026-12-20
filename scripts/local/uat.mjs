@@ -263,6 +263,7 @@ async function startup() {
         API_PORT: String(port),
         NEX_WEB_ORIGIN: origin,
         NEX_IDENTITY_DATABASE_URL: roleUrl("identity_service"),
+        NEX_TENANT_DATABASE_URL: roleUrl("tenant_runtime"),
         NEX_PLATFORM_DATABASE_URL: roleUrl("platform_service"),
         NEX_BILLING_DATABASE_URL: roleUrl("billing_service"),
         NEX_MFA_KEY: roleSecret("local-mfa-storage"),

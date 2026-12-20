@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { OperationsController } from "./core/operations";
 import { CatalogController } from "./core/catalog";
 import { InitialAdminController } from "./core/initial-admin";
 import { CompanyUsersController } from "./core/company-users";
@@ -47,6 +48,7 @@ class HealthController {
     AuthController,
     CompanyController,
     CatalogController,
+    OperationsController,
     InitialAdminController,
     CompanyUsersController,
     SubscriptionBillingController,

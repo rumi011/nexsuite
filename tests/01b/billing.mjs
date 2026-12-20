@@ -23,6 +23,22 @@ export async function verifyBilling({
   const draft = await catalog("draft", {
     ...plan,
     userLimit: 2,
+    branchLimit: 1,
+    modules: [
+      ...plan.modules,
+      "operations",
+      "hajj",
+      "umrah",
+      "tour-operations",
+    ],
+    grants: {
+      ...plan.grants,
+      "operations.branches": ["View", "Create"],
+      "operations.customers": ["View", "Create"],
+      "hajj.cases": ["View", "Create"],
+      "umrah.cases": ["View", "Create"],
+      "tour-operations.cases": ["View", "Create"],
+    },
     name: "Billing verification monthly",
     effectiveFrom: today,
     effectiveTo: "2099-12-31",
@@ -171,6 +187,174 @@ export async function verifyBilling({
     .getSetCookie()
     .map((value) => value.split(";")[0])
     .join("; ");
+  const ops = (area, operation, fields = {}, as = memberCookie) =>
+    post("operations", { area, operation, ...fields }, as);
+  const listOps = (area, q = "") =>
+    request("operations?" + new URLSearchParams({ area, q }), {
+      cookie: memberCookie,
+    });
+  const opsId = async (response) => {
+    assert.equal(
+      response.status,
+      201,
+      response.ok ? undefined : await response.text(),
+    );
+    return (await response.json()).id;
+  };
+  const branchList = await listOps("branches");
+  assert.equal(
+    branchList.status,
+    200,
+    branchList.ok ? undefined : await branchList.text(),
+  );
+  const activeOwner = (await branchList.json()).owners[0].id;
+  const branchSetup = (code) =>
+    ops("branches", "BRANCH", {
+      name: code,
+      code,
+      address: "Fixture address",
+      owner: activeOwner,
+    });
+  const branchRace = await Promise.all([
+    branchSetup("North"),
+    branchSetup("South"),
+  ]);
+  assert.deepEqual(branchRace.map((r) => r.status).sort(), [201, 409]);
+  const branch = await opsId(branchRace.find((r) => r.ok));
+  assert.equal(
+    (await ops("branches", "BRANCH", { owner: randomUUID() })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await ops(
+        "customers",
+        "CUSTOMER",
+        { name: "Platform denied" },
+        platformCookie,
+      )
+    ).status,
+    403,
+  );
+  const personName = "Shared operations fixture";
+  const customer = await opsId(
+    await ops("customers", "CUSTOMER", {
+      name: personName,
+      kind: "Individual",
+      email: "operations@example.invalid",
+    }),
+  );
+  const list = (await (await listOps("customers", personName)).json()).items;
+  assert.equal(list.length, 1);
+  const person = list[0].person_id;
+  await opsId(
+    await ops("hajj", "SEASON", {
+      year: "2027",
+      start: "2027-04-01",
+      end: "2027-07-01",
+    }),
+  );
+  const caseFields = {
+    person,
+    customer,
+    branch,
+    owner: activeOwner,
+    date: today,
+  };
+  const hajjDraft = await opsId(
+    await ops("hajj", "CASE", { ...caseFields, year: "2027" }),
+  );
+  await opsId(await ops("hajj", "REGISTER", { id: hajjDraft }));
+  assert.equal(
+    (await ops("hajj", "REGISTER", { ...caseFields, year: "2027" })).status,
+    409,
+  );
+  await opsId(
+    await ops("umrah", "REGISTER", {
+      ...caseFields,
+      departure: "2027-06-01",
+      arrival: "2027-06-12",
+    }),
+  );
+  await opsId(await ops("travel", "CASE", caseFields));
+  assert.equal(
+    (await ops("travel", "CASE", { ...caseFields, person: randomUUID() }))
+      .status,
+    400,
+  );
+  assert.equal(
+    (await ops("travel", "CASE", { ...caseFields, branch: randomUUID() }))
+      .status,
+    400,
+  );
+  for (const [area, milestone] of [
+    ["hajj", "Pre-registered"],
+    ["umrah", "Pending Documents"],
+    ["travel", "Draft"],
+  ]) {
+    const cases = (await (await listOps(area, personName)).json()).items;
+    assert.deepEqual(
+      cases.map((row) => row.milestone),
+      [milestone],
+    );
+  }
+  const foreignBranch = (
+    await pool.query(
+      "INSERT INTO public.branch(tenant_id,code,name,address) VALUES($1,'foreign-ops','Foreign operations fixture','Fixture address') RETURNING id",
+      [otherTenant],
+    )
+  ).rows[0].id;
+  assert.equal(
+    (await ops("travel", "CASE", { ...caseFields, branch: foreignBranch }))
+      .status,
+    400,
+  );
+  assert.deepEqual(
+    (await (await listOps("branches", "Foreign operations fixture")).json())
+      .items,
+    [],
+  );
+  const foreignOwner = (
+    await pool.query(
+      "INSERT INTO identity.company_user(email,mobile,status) VALUES('foreign-ops-owner@example.invalid','0000000000','ACTIVE') RETURNING id",
+    )
+  ).rows[0].id;
+  await pool.query(
+    "INSERT INTO identity.membership(tenant_id,user_id,login,status) VALUES($1,$2,'foreign-ops-owner','ACTIVE')",
+    [otherTenant, foreignOwner],
+  );
+  assert.equal(
+    (await ops("travel", "CASE", { ...caseFields, owner: foreignOwner }))
+      .status,
+    400,
+  );
+  await pool.query(
+    "INSERT INTO authority.member_action_grant(membership_id,feature,action,allowed) SELECT id,'tour-operations.cases','View',false FROM identity.membership WHERE tenant_id=$1 AND user_id=$2",
+    [company, activeOwner],
+  );
+  assert.equal((await listOps("travel")).status, 403);
+  await pool.query(
+    "DELETE FROM authority.member_action_grant g USING identity.membership m WHERE g.membership_id=m.id AND m.tenant_id=$1 AND m.user_id=$2 AND g.feature='tour-operations.cases' AND NOT g.allowed",
+    [company, activeOwner],
+  );
+  const shared = await pool.query(
+    "SELECT count(DISTINCT person_id)::int AS people, count(*)::int AS cases FROM public.service_case WHERE tenant_id=$1",
+    [company],
+  );
+  assert.deepEqual(shared.rows, [{ people: 1, cases: 3 }]);
+  await pool.query(
+    "UPDATE authority.company_license SET suspended_at=clock_timestamp() WHERE company_id=$1",
+    [company],
+  );
+  assert.equal((await listOps("travel")).status, 403);
+  assert.equal((await ops("travel", "CASE", caseFields)).status, 403);
+  await pool.query(
+    "UPDATE authority.company_license SET suspended_at=NULL WHERE company_id=$1",
+    [company],
+  );
+  console.log(
+    "PASS licensed branch quota race, shared Customer/Person, Hajj pre-registration, Umrah registration, draft Travel search and unauthorized record denial",
+  );
   const live = await request("license-summary", { cookie: memberCookie });
   assert.equal(live.status, 200);
   assert.equal((await live.json()).state, "ACTIVE");

@@ -16,6 +16,7 @@ export type SessionContext = {
     graceEndsAt?: string | null;
   };
   licenseSummary?: boolean;
+  operations?: boolean;
 };
 export function WorkspaceShell({
   context,
@@ -124,6 +125,16 @@ export function WorkspaceShell({
       : []),
     ...(context.realm === "company" && context.role === "ADMIN"
       ? [{ group: "Company", label: "Company users", href: "/team", icon: "◉" }]
+      : []),
+    ...(context.operations
+      ? [
+          {
+            group: "Company",
+            label: "Service operations",
+            href: "/operations",
+            icon: "?",
+          },
+        ]
       : []),
     ...(context.licenseSummary
       ? [

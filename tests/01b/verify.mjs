@@ -133,6 +133,9 @@ export async function verifyAuth(
   const billingUrl = new URL(url);
   billingUrl.username = "billing_service";
   billingUrl.password = outboxPasswords.billing;
+  const tenantUrl = new URL(url);
+  tenantUrl.username = "tenant_runtime";
+  tenantUrl.password = runtimePassword;
   const review = process.argv.includes("--review");
   if (review && !process.stdout.isTTY)
     throw new Error("Run review from a private interactive terminal");
@@ -158,6 +161,7 @@ export async function verifyAuth(
       ...process.env,
       API_PORT: String(port),
       NEX_IDENTITY_DATABASE_URL: url.href,
+      NEX_TENANT_DATABASE_URL: tenantUrl.href,
       NEX_PLATFORM_DATABASE_URL: platformUrl.href,
       NEX_BILLING_DATABASE_URL: billingUrl.href,
       NEX_MFA_KEY: key.toString("hex"),
