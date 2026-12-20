@@ -283,16 +283,18 @@ export async function verifyAuth(
           ],
           ["ADMIN", await provision("company-admin", "company", "ADMIN")],
           ["USER", await provision("company-user", "company", "USER")],
-        ];
-        if (review) {
-          profiles.push([
+          [
             "PLAN_CHECKER",
             await provision(
-              "plan-reviewer@local.invalid",
+              review
+                ? "plan-reviewer@local.invalid"
+                : "workspace-checker@local.invalid",
               "platform",
               "SUPER_ADMIN",
             ),
-          ]);
+          ],
+        ];
+        if (review) {
           console.log("Open " + preview.origin + "/login");
           console.log(
             "Create new TOTP entries for this run. Keep this terminal private.",

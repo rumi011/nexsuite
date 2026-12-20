@@ -2,10 +2,16 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { Button, Feedback, Field, PageHeading } from "../components/admin-ui";
+import { CompanyPicker } from "../../components/company-picker";
+import {
+  Button,
+  Feedback,
+  Field,
+  PageHeading,
+  StatusBadge,
+} from "../../components/admin-ui";
 
 const base = "/api/v1/auth/";
-type Company = { id: string; display_name: string; code: string };
 type Details = {
   email: string | null;
   license: { state: string } | null;
@@ -18,31 +24,13 @@ type Details = {
 };
 
 export function InitialAdminView() {
-  const [companies, setCompanies] = useState<Company[]>([]);
   const [company, setCompany] = useState("");
-  const [filter, setFilter] = useState("");
   const [details, setDetails] = useState<Details | null>(null);
   const [link, setLink] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetch(base + "companies?q=" + encodeURIComponent(filter), {
-      signal: controller.signal,
-      cache: "no-store",
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error();
-        setCompanies((await response.json()).items);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          setError("Company search is unavailable.");
-      });
-    return () => controller.abort();
-  }, [filter]);
   useEffect(() => {
     if (!company) return;
     const controller = new AbortController();
@@ -106,52 +94,44 @@ export function InitialAdminView() {
   const eligible =
     details?.license?.state === "ACTIVE" || details?.license?.state === "TRIAL";
   return (
-    <main className="ns-workspace">
+    <div className="ns-feature-page">
       <PageHeading
         parent="Platform"
         title="Initial company administrator"
         description="Reserve a licensed seat and approve an activation invitation."
       />
-      <Link href="/dashboard">Back to dashboard</Link>
       {error && <Feedback error>{error}</Feedback>}
-      <section className="ns-card">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            setFilter(
-              String(new FormData(event.currentTarget).get("search") ?? ""),
-            );
-          }}
-        >
-          <Field label="Find a company">
-            <input name="search" maxLength={80} />
-          </Field>
-          <Button disabled={busy}>Search</Button>
-        </form>
-        <Field label="Company">
-          <select
-            value={company}
-            disabled={busy}
-            onChange={(event) => {
-              setDetails(null);
-              setLink("");
-              setError("");
-              setCompany(event.target.value);
-            }}
-          >
-            <option value="">Select a company</option>
-            {companies.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.display_name} ({item.code})
-              </option>
-            ))}
-          </select>
-        </Field>
-      </section>
+      <CompanyPicker
+        value={company}
+        busy={busy}
+        onChange={(value) => {
+          setDetails(null);
+          setCompany(value);
+          setError("");
+          setLink("");
+        }}
+      />
+      {!company && (
+        <section className="ns-card ns-empty">
+          <p>
+            Select a company to check license eligibility and manage its initial
+            administrator invitation.
+          </p>
+        </section>
+      )}
+      {company && !details && !error && (
+        <Feedback>Loading invitations…</Feedback>
+      )}
       {details && (
         <section className="ns-card">
           <p>Registered admin email: {details.email ?? "Not registered"}</p>
-          <p>License: {details.license?.state ?? "Unavailable"}</p>
+          <p>
+            License:{" "}
+            <StatusBadge state={details.license?.state ?? "Unavailable"} />
+          </p>
+          {details.invites.length === 0 && (
+            <p>No initial administrator invitations have been recorded.</p>
+          )}
           {!eligible && (
             <p>
               Assign and approve a published plan first in{" "}
@@ -170,7 +150,7 @@ export function InitialAdminView() {
           {details.invites.map((item) => (
             <div key={item.id}>
               <p>
-                {item.status} · Expires{" "}
+                <StatusBadge state={item.status} /> · Expires{" "}
                 {new Date(item.expires_at).toLocaleString()}
               </p>
               {item.status === "Reserved" && item.independent && (
@@ -208,6 +188,6 @@ export function InitialAdminView() {
           )}
         </section>
       )}
-    </main>
+    </div>
   );
 }

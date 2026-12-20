@@ -1,15 +1,9 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import {
-  Brand,
-  ConfirmDialog,
-  Feedback,
-  PageHeading,
-  WorkspaceLink,
-  workspaceLinks,
-} from "./admin-ui";
+import Image from "next/image";
+import { useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { ConfirmDialog, Feedback, WorkspaceLink } from "./admin-ui";
 
 export type SessionContext = {
   realm: string;
@@ -23,19 +17,29 @@ export type SessionContext = {
   };
   licenseSummary?: boolean;
 };
-function WorkspaceShell({
+export function WorkspaceShell({
   context,
-  scope,
-  busy,
-  error,
-  logout,
+  children,
 }: {
   context: SessionContext;
-  scope: string;
-  busy: boolean;
-  error: string;
-  logout: () => void;
+  children: ReactNode;
 }) {
+  const scope = context.realm === "platform" ? "Platform" : "Company";
+  const pathname = usePathname();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function logout() {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/v1/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error();
+      window.location.replace("/login");
+    } catch {
+      setError("Could not sign out. Try again.");
+      setBusy(false);
+    }
+  }
   const [collapsed, setCollapsed] = useState(false),
     [drawer, setDrawer] = useState(false),
     [query, setQuery] = useState(""),
@@ -76,17 +80,69 @@ function WorkspaceShell({
         : context.realm === "company"
           ? "Company User"
           : "Platform User";
-  const links = context.licenseSummary
-    ? [
-        ...workspaceLinks,
-        {
-          group: "Company",
-          label: "License details",
-          href: "/license-details",
-          icon: "◇",
-        },
-      ]
-    : workspaceLinks;
+  const links = [
+    { group: "Workspace", label: "Overview", href: "/dashboard", icon: "▦" },
+    ...(context.realm === "platform" && context.role === "SUPER_ADMIN"
+      ? [
+          {
+            group: "Platform",
+            label: "Companies",
+            href: "/companies",
+            icon: "▤",
+          },
+          {
+            group: "Platform",
+            label: "Catalog and plans",
+            href: "/catalog",
+            icon: "▧",
+          },
+          {
+            group: "Platform",
+            label: "Company licenses",
+            href: "/licenses",
+            icon: "◇",
+          },
+          {
+            group: "Platform",
+            label: "Subscription billing",
+            href: "/billing",
+            icon: "▤",
+          },
+          {
+            group: "Platform",
+            label: "Initial company administrator",
+            href: "/initial-admin",
+            icon: "⊕",
+          },
+          {
+            group: "Platform",
+            label: "Company user seats",
+            href: "/team",
+            icon: "◉",
+          },
+        ]
+      : []),
+    ...(context.realm === "company" && context.role === "ADMIN"
+      ? [{ group: "Company", label: "Company users", href: "/team", icon: "◉" }]
+      : []),
+    ...(context.licenseSummary
+      ? [
+          {
+            group: "Company",
+            label: "License details",
+            href: "/license-details",
+            icon: "◇",
+          },
+        ]
+      : []),
+    {
+      group: "Account",
+      label: "Account security",
+      href: "/security",
+      icon: "◇",
+    },
+  ];
+  const groups = [...new Set(links.map((link) => link.group))];
   const matches = links.filter((link) =>
     link.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -118,16 +174,37 @@ function WorkspaceShell({
         />
       )}
       <aside className="ns-sidebar" id="workspace-navigation">
-        <div className="ns-sidebar-brand">
-          <Brand />
-        </div>
+        <Link
+          className="ns-sidebar-brand"
+          href="/dashboard"
+          onClick={() => setDrawer(false)}
+        >
+          <Image
+            src="/nexsuite-logo.png"
+            alt="NexSuite"
+            width={2020}
+            height={768}
+            sizes="180px"
+          />
+        </Link>
         <nav aria-label="Workspace navigation">
-          {links.map((item) => (
-            <div key={item.href} className="ns-nav-group">
-              <p>{item.group}</p>
-              <div className={item.href === "#overview" ? "ns-current" : ""}>
-                <WorkspaceLink item={item} onClick={() => setDrawer(false)} />
-              </div>
+          {groups.map((group) => (
+            <div key={group} className="ns-nav-group">
+              <p>{group}</p>
+              {links
+                .filter((item) => item.group === group)
+                .map((item) => (
+                  <div
+                    key={item.href}
+                    className={item.href === pathname ? "ns-current" : ""}
+                  >
+                    <WorkspaceLink
+                      item={item}
+                      current={item.href === pathname}
+                      onClick={() => setDrawer(false)}
+                    />
+                  </div>
+                ))}
             </div>
           ))}
         </nav>
@@ -196,7 +273,7 @@ function WorkspaceShell({
                 </nav>
               )}
             </div>
-            <details className="ns-profile">
+            <details key={pathname} className="ns-profile">
               <summary aria-label="Profile menu">
                 <span className="ns-avatar" aria-hidden>
                   {context.realm === "platform" ? "P" : "C"}
@@ -218,86 +295,10 @@ function WorkspaceShell({
           </div>
         </header>
         <main id="overview" tabIndex={-1} className="ns-workspace">
-          <PageHeading
-            parent={scope}
-            title={scope + " overview"}
-            description={
-              context.company
-                ? "Company workspace for " + context.company + "."
-                : "Platform administration workspace."
-            }
-          />
           {error && <Feedback error>{error}</Feedback>}
-          {context.license && (
-            <section className="ns-card" aria-label="License status">
-              <h2>License status</h2>
-              <p>{context.license.state}</p>
-            </section>
-          )}
-          <div className="ns-grid">
-            {context.realm === "platform" && context.role === "SUPER_ADMIN" && (
-              <section className="ns-card">
-                <h2>Companies</h2>
-                <p>
-                  Register a company for onboarding and review registered
-                  companies.
-                </p>
-                <Link className="ns-button ns-secondary" href="/companies">
-                  Open company registry
-                </Link>
-              </section>
-            )}
-            {context.realm === "platform" && context.role === "SUPER_ADMIN" && (
-              <section className="ns-card">
-                <h2>Catalog and plans</h2>
-                <p>
-                  Configure modules, feature actions and subscription pricing.
-                </p>
-                <Link href="/catalog" className="ns-button ns-secondary">
-                  Open catalog and plans
-                </Link>
-                <Link href="/licenses" className="ns-button ns-secondary">
-                  Manage company licenses
-                </Link>
-                <Link href="/billing" className="ns-button ns-secondary">
-                  Subscription billing
-                </Link>
-                <Link href="/initial-admin" className="ns-button ns-secondary">
-                  Initial company administrator
-                </Link>
-                <Link href="/team" className="ns-button ns-secondary">
-                  Company user seats
-                </Link>
-              </section>
-            )}
-            {context.realm === "company" && context.role === "ADMIN" && (
-              <section className="ns-card">
-                <h2>Company users</h2>
-                <Link href="/team" className="ns-button ns-secondary">
-                  Manage company users
-                </Link>
-              </section>
-            )}
-            <section className="ns-card ns-security-card">
-              <span className="ns-feature-icon" aria-hidden>
-                ◇
-              </span>
-              <h2>Account security</h2>
-              <p>Manage your password and recovery options.</p>
-              <Link className="ns-button ns-secondary" href="/security">
-                Open account security
-              </Link>
-            </section>
-          </div>
+          {children}
         </main>
       </div>
     </div>
   );
-}
-type Props = Omit<Parameters<typeof WorkspaceShell>[0], "scope">;
-export function PlatformLayout(props: Props) {
-  return <WorkspaceShell {...props} scope="Platform" />;
-}
-export function CompanyLayout(props: Props) {
-  return <WorkspaceShell {...props} scope="Company" />;
 }

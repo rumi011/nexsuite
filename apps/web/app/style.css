@@ -688,3 +688,115 @@ dd {
   background: var(--ns-surface);
   font: inherit;
 }
+.ns-sidebar-brand img {
+  display: block;
+  width: min(100%, 180px);
+  height: auto;
+}
+.ns-sidebar > nav {
+  flex: 1;
+  overflow: auto;
+}
+.ns-nav-group .ns-nav-label {
+  overflow-wrap: anywhere;
+}
+.ns-crumb a,
+.ns-feature-page a:not(.ns-button) {
+  color: var(--ns-primary);
+}
+.ns-feature-page {
+  width: min(100%, 1080px);
+}
+.ns-feature-page .ns-card {
+  margin-block: 0 14px;
+}
+.ns-feature-page h2 {
+  margin-block-end: 12px;
+}
+.ns-picker-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: end;
+}
+.ns-company-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.ns-feature-page .ns-field {
+  min-width: 0;
+}
+.ns-feature-page .ns-field :is(select, input, textarea) {
+  max-width: 100%;
+  min-width: 0;
+}
+.ns-feature-page textarea {
+  min-height: 80px;
+  border: 1px solid #a4b3c5;
+  border-radius: 7px;
+  padding: 9px 11px;
+  font: inherit;
+}
+.ns-feature-page .ns-card form:not(.ns-company-search) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  align-items: end;
+  gap: 12px;
+  margin-block: 12px;
+}
+.ns-feature-page .ns-card form:not(.ns-company-search) > button {
+  justify-self: start;
+}
+.ns-feature-page .ns-card :is(p, li, dd) {
+  overflow-wrap: anywhere;
+}
+.ns-feature-page :is(input[type="checkbox"], input[type="radio"]) {
+  width: auto;
+  min-height: 0;
+}
+.ns-empty {
+  border-style: dashed;
+}
+.ns-empty p {
+  margin: 0;
+}
+.ns-seat-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 10px;
+}
+.ns-seat-summary div {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  background: var(--ns-canvas);
+  border: 1px solid var(--ns-border);
+  border-radius: 7px;
+}
+.ns-state-badge {
+  display: inline-flex;
+  padding: 3px 8px;
+  border-radius: 999px;
+  color: var(--ns-primary);
+  background: var(--ns-tint);
+  font-size: 12px;
+  font-weight: 650;
+}
+.ns-state-badge[data-tone="success"] {
+  color: var(--ns-success);
+  background: #e7f7ef;
+}
+.ns-state-badge[data-tone="danger"] {
+  color: var(--ns-danger);
+  background: #fef0ee;
+}
+@media (max-width: 720px) {
+  .ns-picker-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ns-feature-page .ns-card form:not(.ns-company-search) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

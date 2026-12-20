@@ -1,8 +1,14 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { Button, Feedback, Field, PageHeading } from "../components/admin-ui";
+import { CompanyPicker } from "../../components/company-picker";
+import {
+  Button,
+  Feedback,
+  Field,
+  PageHeading,
+  StatusBadge,
+} from "../../components/admin-ui";
 
 type Grant = { feature: string; action: string; module?: string };
 type Team = {
@@ -27,9 +33,6 @@ type Team = {
 };
 const base = "/api/v1/auth/";
 export function TeamView({ platform }: { platform: boolean }) {
-  const [companies, setCompanies] = useState<
-    { id: string; display_name: string }[]
-  >([]);
   const [company, setCompany] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -40,23 +43,6 @@ export function TeamView({ platform }: { platform: boolean }) {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState("");
-  useEffect(() => {
-    if (!platform) return;
-    const controller = new AbortController();
-    void fetch(base + "companies?q=" + encodeURIComponent(query), {
-      signal: controller.signal,
-      cache: "no-store",
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error();
-        setCompanies((await response.json()).items);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          setError("Company list is unavailable.");
-      });
-    return () => controller.abort();
-  }, [platform, query]);
   useEffect(() => {
     if (platform && !company) return;
     const controller = new AbortController();
@@ -131,7 +117,7 @@ export function TeamView({ platform }: { platform: boolean }) {
   const writable =
     data?.seats.state === "ACTIVE" || data?.seats.state === "TRIAL";
   return (
-    <main className="ns-workspace">
+    <div className="ns-feature-page">
       <PageHeading
         parent={platform ? "Platform" : "Company"}
         title={platform ? "Company user seats" : "Company users"}
@@ -141,43 +127,73 @@ export function TeamView({ platform }: { platform: boolean }) {
             : "Manage memberships and request licensed access."
         }
       />
-      <Link href="/dashboard">Back to dashboard</Link>
       {error && <Feedback error>{error}</Feedback>}
       {notice && <Feedback>{notice}</Feedback>}
-      <section className="ns-card">
-        <form onSubmit={search}>
-          <Field label={platform ? "Find a company" : "Find a user"}>
-            <input name="search" maxLength={80} />
-          </Field>
-          <Button disabled={busy}>Search</Button>
-        </form>
-        {platform && (
-          <Field label="Company">
-            <select
-              disabled={busy}
-              value={company}
-              onChange={(event) => {
-                setCompany(event.target.value);
-                setData(null);
-                setError("");
-              }}
-            >
-              <option value="">Select a company</option>
-              {companies.map((item) => (
-                <option value={item.id} key={item.id}>
-                  {item.display_name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-        {data && (
+      {platform ? (
+        <CompanyPicker
+          value={company}
+          busy={busy}
+          onChange={(value) => {
+            setCompany(value);
+            setData(null);
+            setError("");
+            setNotice("");
+          }}
+        />
+      ) : (
+        <section className="ns-card">
+          <form className="ns-company-search" onSubmit={search}>
+            <Field label="Find a user">
+              <input
+                type="search"
+                name="search"
+                maxLength={80}
+                placeholder="Email or login identifier"
+              />
+            </Field>
+            <Button className="ns-secondary" disabled={busy}>
+              Search
+            </Button>
+          </form>
+        </section>
+      )}
+      {platform && !company && (
+        <section className="ns-card ns-empty">
           <p>
-            License: {data.seats.state} · Used {data.seats.used} · Reserved{" "}
-            {data.seats.reserved} · Limit {data.seats.limit ?? "Unavailable"}
+            Select a company to see licensed seat usage and pending access
+            requests.
           </p>
-        )}
-      </section>
+        </section>
+      )}
+      {(company || !platform) && !data && !error && (
+        <Feedback>Loading company users…</Feedback>
+      )}
+      {data && (
+        <section className="ns-card">
+          <h2>Seat usage</h2>
+          <dl className="ns-seat-summary">
+            <div>
+              <dt>License</dt>
+              <dd>
+                <StatusBadge state={data.seats.state ?? "Unavailable"} />
+              </dd>
+            </div>
+            <div>
+              <dt>Used</dt>
+              <dd>{data.seats.used}</dd>
+            </div>
+            <div>
+              <dt>Reserved</dt>
+              <dd>{data.seats.reserved}</dd>
+            </div>
+            <div>
+              <dt>Limit</dt>
+              <dd>{data.seats.limit ?? "Unavailable"}</dd>
+            </div>
+          </dl>
+        </section>
+      )}
+
       {data && !platform && writable && (
         <section className="ns-card">
           <h2>Invite a user</h2>
@@ -235,6 +251,7 @@ export function TeamView({ platform }: { platform: boolean }) {
       {data?.users && (
         <section className="ns-card">
           <h2>Memberships</h2>
+          {data.users.length === 0 && <p>No memberships match this search.</p>}
           {data.users.map((user) => (
             <div key={user.id}>
               <p>
@@ -323,6 +340,7 @@ export function TeamView({ platform }: { platform: boolean }) {
       {data?.changes && (
         <section className="ns-card">
           <h2>Pending access approvals</h2>
+          {data.changes.length === 0 && <p>No access requests are pending.</p>}
           {data.changes.map((change) => (
             <div key={change.id}>
               <p>
@@ -345,6 +363,6 @@ export function TeamView({ platform }: { platform: boolean }) {
           ))}
         </section>
       )}
-    </main>
+    </div>
   );
 }

@@ -1,11 +1,16 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { Button, Feedback, Field, PageHeading } from "../components/admin-ui";
+import { CompanyPicker } from "../../components/company-picker";
+import {
+  Button,
+  Feedback,
+  Field,
+  PageHeading,
+  StatusBadge,
+} from "../../components/admin-ui";
 
 const base = "/api/v1/auth/";
-type Company = { id: string; display_name: string; code: string };
 type Plan = {
   id: string;
   name: string;
@@ -53,29 +58,13 @@ async function request<T>(path: string, signal: AbortSignal): Promise<T> {
 }
 
 export function BillingView() {
-  const [companies, setCompanies] = useState<Company[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [company, setCompany] = useState("");
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("");
   const [billing, setBilling] = useState<Billing | null>(null);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-
-  useEffect(() => {
-    const cancel = new AbortController();
-    request<{ items: Company[] }>(
-      "companies?q=" + encodeURIComponent(filter),
-      cancel.signal,
-    )
-      .then((payload) => setCompanies(payload.items))
-      .catch(() => {
-        if (!cancel.signal.aborted) setError("Company search is unavailable.");
-      });
-    return () => cancel.abort();
-  }, [filter]);
 
   useEffect(() => {
     const cancel = new AbortController();
@@ -154,55 +143,45 @@ export function BillingView() {
   }
 
   return (
-    <main className="ns-workspace">
+    <div className="ns-feature-page">
       <PageHeading
         parent="Platform"
         title="Subscription billing"
         description="Issue invoices, verify funding and approve paid license terms."
       />
-      <Link href="/dashboard">Back to dashboard</Link>
       {error && <Feedback error>{error}</Feedback>}
       {notice && <Feedback>{notice}</Feedback>}
-      <section className="ns-card">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            setFilter(search);
-          }}
-        >
-          <Field label="Find a company">
-            <input
-              value={search}
-              maxLength={80}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </Field>
-          <Button disabled={busy}>Search</Button>
-        </form>
-        <Field label="Company">
-          <select
-            value={company}
-            disabled={busy}
-            onChange={(event) => {
-              setBilling(null);
-              setError("");
-              setNotice("");
-              setCompany(event.target.value);
-            }}
-          >
-            <option value="">Select a company</option>
-            {companies.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.display_name} ({item.code})
-              </option>
-            ))}
-          </select>
-        </Field>
-      </section>
+      <CompanyPicker
+        value={company}
+        busy={busy}
+        onChange={(value) => {
+          setBilling(null);
+          setCompany(value);
+          setError("");
+          setNotice("");
+        }}
+      />
+      {!company && (
+        <section className="ns-card ns-empty">
+          <p>
+            Select a company to review invoices, verify funding, or issue a new
+            term.
+          </p>
+        </section>
+      )}
       {company && !billing && !error && <Feedback>Loading invoices…</Feedback>}
       {billing && (
         <section className="ns-card">
-          <h2>License: {billing.license.state}</h2>
+          <div className="ns-card-header">
+            <h2>Subscription status</h2>
+            <StatusBadge state={billing.license.state} />
+          </div>
+          {billing.invoices.length === 0 && (
+            <p>
+              No invoices yet. Choose an eligible plan and issue the first
+              invoice below.
+            </p>
+          )}
           {billing.license.nextStart && (
             <p>
               Next term starts{" "}
@@ -350,6 +329,6 @@ export function BillingView() {
           </section>
         );
       })}
-    </main>
+    </div>
   );
 }

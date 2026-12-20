@@ -1,7 +1,6 @@
-import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { Feedback, PageHeading } from "../components/admin-ui";
+import { Feedback, PageHeading } from "../../components/admin-ui";
 
 export default async function LicenseDetailsPage() {
   const token = (await cookies()).get("nex_access")?.value;
@@ -20,13 +19,12 @@ export default async function LicenseDetailsPage() {
     redirect("/dashboard");
   const license = response.ok ? await response.json() : null;
   return (
-    <main className="ns-workspace">
+    <>
       <PageHeading
         parent="Company"
         title="License details"
         description="Current company license status."
       />
-      <Link href="/dashboard">Back to workspace</Link>
       {license ? (
         <section className="ns-card">
           <p>Status: {license.state}</p>
@@ -37,6 +35,6 @@ export default async function LicenseDetailsPage() {
       ) : (
         <Feedback error>License authority is unavailable.</Feedback>
       )}
-    </main>
+    </>
   );
 }

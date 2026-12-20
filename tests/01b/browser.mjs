@@ -172,6 +172,98 @@ export async function verifyBrowser(
       assert.ok(!result.exceptionDetails, "Browser evaluation failed");
       return result.result.value;
     }
+    async function verifyPlatformWorkspace() {
+      const routes = [
+        ["/companies", "Companies", ".ns-table"],
+        ["/catalog", "Catalog and plans", ".ns-table"],
+        ["/team", "Company user seats", ".ns-seat-summary"],
+        ["/licenses", "Company licenses", ".ns-state-badge"],
+        ["/billing", "Subscription billing", "input[name=start]"],
+        ["/initial-admin", "Initial company administrator", ".ns-state-badge"],
+      ];
+      const selectCompany =
+        "const select=document.querySelector('.ns-company-picker select'); select.selectedIndex=1; select.dispatchEvent(new Event('change',{bubbles:true}));";
+      await evaluate(
+        "void (window.reviewShell = document.querySelector('.ns-shell'))",
+      );
+      for (const [width, height, mobile] of [
+        [1280, 900, false],
+        [390, 844, true],
+      ]) {
+        await cdp("Emulation.setDeviceMetricsOverride", {
+          width,
+          height,
+          deviceScaleFactor: 1,
+          mobile,
+        });
+        for (const [route, title, selector] of routes) {
+          if (mobile)
+            await evaluate(
+              "document.querySelector('.ns-mobile-toggle').click()",
+            );
+          await evaluate(
+            "document.querySelector(" +
+              JSON.stringify('.ns-sidebar a[href="' + route + '"]') +
+              ").click()",
+          );
+          await waitFor(() =>
+            evaluate(
+              "location.pathname === " +
+                JSON.stringify(route) +
+                " && document.querySelector('h1')?.textContent === " +
+                JSON.stringify(title) +
+                " && !!document.querySelector('.ns-sidebar a[aria-current=page]')",
+            ),
+          );
+          if (
+            ["/team", "/licenses", "/billing", "/initial-admin"].includes(route)
+          ) {
+            await waitFor(() =>
+              evaluate(
+                "document.querySelector('.ns-company-picker select')?.options.length > 1 && document.querySelector('.ns-empty')?.textContent.includes('Select a company')",
+              ),
+            );
+            await evaluate("(() => {" + selectCompany + "})()");
+          }
+          await waitFor(() =>
+            evaluate(
+              "Boolean(document.querySelector(" +
+                JSON.stringify(selector) +
+                "))",
+            ),
+          );
+          assert.ok(
+            await evaluate(
+              "window.reviewShell === document.querySelector('.ns-shell') && Boolean(document.querySelector('.ns-sidebar img[alt=NexSuite]')?.naturalWidth) && Boolean(document.querySelector('.ns-profile summary')) && document.documentElement.scrollWidth <= innerWidth && !document.querySelector('.ns-shell.ns-drawer-open')",
+            ),
+            "Shared shell, branding, profile and viewport fit: " +
+              route +
+              " at " +
+              width,
+          );
+        }
+      }
+      await cdp("Emulation.setDeviceMetricsOverride", {
+        width: 1280,
+        height: 1000,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await evaluate(
+        "document.querySelector(" +
+          JSON.stringify('.ns-sidebar a[href="/dashboard"]') +
+          ").click()",
+      );
+      await waitFor(() =>
+        evaluate(
+          "document.querySelector('h1')?.textContent === 'Platform overview'",
+        ),
+      );
+      console.log(
+        "PASS desktop and mobile platform workspace navigation and selected company content",
+        role,
+      );
+    }
     async function screenshot(name) {
       if (authOnly || process.env.NEX_UAT_SKIP_SCREENSHOTS === "1") return;
       const dir = fileURLToPath(
@@ -229,13 +321,15 @@ export async function verifyBrowser(
     );
     assert.ok(
       await evaluate(
-        `document.querySelector('summary').textContent.toLowerCase().includes(${JSON.stringify(role.replaceAll("_", " ").toLowerCase())})`,
+        `document.querySelector('summary').textContent.toLowerCase().includes(${JSON.stringify(role === "PLAN_CHECKER" ? "super admin" : role.replaceAll("_", " ").toLowerCase())})`,
       ),
       "Expected authenticated role",
     );
     assert.equal(await evaluate("location.pathname"), "/dashboard");
     await screenshot("session-" + role.toLowerCase());
-    if (!authOnly) {
+    if (role === "PLAN_CHECKER") {
+      await verifyPlatformWorkspace();
+    } else if (!authOnly) {
       if (!authOnly && role === "SUPER_ADMIN") {
         await evaluate(
           "Array.from(document.querySelectorAll('main a')).find(a=>a.getAttribute('href')==='/companies').click()",
@@ -404,6 +498,7 @@ export async function verifyBrowser(
             "document.querySelector('h1')?.textContent === 'Platform overview'",
           ),
         );
+        await verifyPlatformWorkspace();
       } else {
         await cdp("Page.navigate", { url: origin + "/team" });
         await waitFor(() =>

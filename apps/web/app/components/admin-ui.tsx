@@ -47,7 +47,7 @@ export function PageHeading({
     <div className="ns-heading">
       <div>
         <nav aria-label="Breadcrumb" className="ns-crumb">
-          {parent}
+          <Link href="/dashboard">{parent}</Link>
           <span aria-hidden> / </span>
           <span aria-current="page">{title}</span>
         </nav>
@@ -72,6 +72,28 @@ export function Feedback({
     >
       {children}
     </p>
+  );
+}
+export function StatusBadge({ state }: { state: string }) {
+  const normalized = state.toUpperCase();
+  const tone = [
+    "ACTIVE",
+    "TRIAL",
+    "ACCEPTED",
+    "VERIFIED",
+    "PAID",
+    "APPROVED",
+  ].includes(normalized)
+    ? "success"
+    : ["SUSPENDED", "EXPIRED", "CLOSED", "CANCELLED", "REJECTED"].includes(
+          normalized,
+        )
+      ? "danger"
+      : "neutral";
+  return (
+    <span className="ns-state-badge" data-tone={tone}>
+      {state}
+    </span>
   );
 }
 export function AuthFrame({
@@ -161,21 +183,20 @@ export function DetailTable({
     </div>
   );
 }
-export const workspaceLinks = [
-  { group: "Workspace", label: "Overview", href: "#overview", icon: "◫" },
-  { group: "Account", label: "Account security", href: "/security", icon: "◇" },
-] as const;
 export function WorkspaceLink({
   item,
+  current,
   onClick,
 }: {
   item: { href: string; label: string; icon: string };
+  current?: boolean;
   onClick?: () => void;
 }) {
   return (
     <Link
       href={item.href}
       aria-label={item.label}
+      aria-current={current ? "page" : undefined}
       title={item.label}
       onClick={() => onClick?.()}
     >

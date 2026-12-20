@@ -1,16 +1,15 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
+import { CompanyPicker } from "../../components/company-picker";
 import {
-  Brand,
   Button,
   Feedback,
   Field,
   PageHeading,
-} from "../components/admin-ui";
+  StatusBadge,
+} from "../../components/admin-ui";
 
-type Company = { id: string; display_name: string; code: string };
 type Plan = {
   id: string;
   name: string;
@@ -59,11 +58,8 @@ async function read<T>(url: string, signal: AbortSignal): Promise<T> {
 }
 
 export function LicenseView() {
-  const [companies, setCompanies] = useState<Company[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [company, setCompany] = useState("");
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("");
   const [operation, setOperation] = useState<Operation>("TRIAL");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [revision, setRevision] = useState(0);
@@ -87,19 +83,6 @@ export function LicenseView() {
       });
     return () => cancel.abort();
   }, []);
-
-  useEffect(() => {
-    const cancel = new AbortController();
-    read<{ items: Company[] }>(
-      "companies?q=" + encodeURIComponent(filter),
-      cancel.signal,
-    )
-      .then((data) => setCompanies(data.items))
-      .catch(() => {
-        if (!cancel.signal.aborted) setError("Company search is unavailable.");
-      });
-    return () => cancel.abort();
-  }, [filter]);
 
   useEffect(() => {
     if (!company) return;
@@ -190,60 +173,39 @@ export function LicenseView() {
   }
 
   return (
-    <main className="ns-workspace">
-      <Brand />
+    <div className="ns-feature-page">
       <PageHeading
         parent="Platform"
         title="Company licenses"
         description="Issue trials and review company license changes."
       />
-      <Link href="/dashboard">Back to dashboard</Link>
       {error && <Feedback error>{error}</Feedback>}
       {notice && <Feedback>{notice}</Feedback>}
-      <section className="ns-card">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            setCompany("");
-            setOverview(null);
-            if (filter !== search) setCompanies([]);
-            setFilter(search);
-          }}
-        >
-          <Field label="Find a company">
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              maxLength={80}
-            />
-          </Field>
-          <Button disabled={saving}>Search</Button>
-        </form>
-        <Field label="Company">
-          <select
-            value={company}
-            disabled={saving}
-            onChange={(event) => {
-              setOverview(null);
-              setCompany(event.target.value);
-              setError("");
-              setNotice("");
-            }}
-          >
-            <option value="">Select a company</option>
-            {companies.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.display_name} ({item.code})
-              </option>
-            ))}
-          </select>
-        </Field>
-      </section>
+      <CompanyPicker
+        value={company}
+        busy={saving}
+        onChange={(value) => {
+          setOverview(null);
+          setCompany(value);
+          setError("");
+          setNotice("");
+        }}
+      />
+      {!company && (
+        <section className="ns-card ns-empty">
+          <p>
+            Select a company to review its license, submit changes, or act on
+            pending approvals.
+          </p>
+        </section>
+      )}
       {company && !overview && !error && <p role="status">Loading license…</p>}
       {overview && (
         <section className="ns-card">
-          <h2>{overview.facts.reference ?? "No license issued"}</h2>
-          <p>{overview.facts.state}</p>
+          <div className="ns-card-header">
+            <h2>{overview.facts.reference ?? "No license issued"}</h2>
+            <StatusBadge state={overview.facts.state} />
+          </div>
           {overview.facts.endsAt && (
             <p>
               Current term ends {new Date(overview.facts.endsAt).toISOString()}
@@ -373,6 +335,6 @@ export function LicenseView() {
           </ul>
         </section>
       )}
-    </main>
+    </div>
   );
 }
