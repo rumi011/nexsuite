@@ -375,6 +375,10 @@ export function CatalogView() {
                   </Field>
                   <fieldset>
                     <legend>Included services for the plan and trial</legend>
+                    <p>
+                      Select at least one Vertical or Common module in addition
+                      to the required Core modules.
+                    </p>
                     <label>
                       <input
                         key={term}
@@ -394,10 +398,16 @@ export function CatalogView() {
                             value={m.code}
                             defaultChecked={m.mandatory}
                           />
-                          {m.name}
+                          {m.name} ({m.category})
                         </label>
                       ))}
                   </fieldset>
+                  {!data.features.some((feature) => feature.active) && (
+                    <p>
+                      No active features are available. Register a feature under
+                      Features, then select its actions here.
+                    </p>
+                  )}
                   {data.features
                     .filter((f) => f.active)
                     .map((f) => (
@@ -418,6 +428,13 @@ export function CatalogView() {
                   {Array.from({ length: count }, (_, i) => (
                     <fieldset className="ns-registry-form" key={i}>
                       <legend>Fee {i + 1}</legend>
+                      {i === 0 && (
+                        <p>
+                          {term === "ONE_TIME"
+                            ? "Add a One-time License fee (amount 0 for a free trial)."
+                            : "Add a Subscription fee with the same frequency as this plan."}
+                        </p>
+                      )}
                       <Field label="Fee type">
                         <select name={"kind" + i}>
                           {fees.map(([key, label]) => (

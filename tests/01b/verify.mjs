@@ -701,6 +701,64 @@ export async function verifyAuth(
       ).status,
       400,
     );
+    const freePlan = {
+      ...plan,
+      name: "Free Plan",
+      currency: "BDT",
+      term: "ONE_TIME",
+      userLimit: 5,
+      branchLimit: 2,
+      storageMb: 1024,
+      trialDays: 14,
+      graceDays: 7,
+      effectiveFrom: "2026-12-20",
+      effectiveTo: "2027-01-09",
+      maintenanceIncluded: true,
+      fees: [
+        {
+          kind: "SUBSCRIPTION",
+          frequency: "ONE_TIME",
+          amount: "5000",
+          taxRate: "0",
+          taxTreatment: "EXCLUSIVE",
+        },
+      ],
+    };
+    const coreOnly = await catalog("draft", {
+      ...freePlan,
+      modules: plan.modules.filter((module) => module.startsWith("core-")),
+      grants: {},
+    });
+    assert.equal(coreOnly.status, 400);
+    assert.match(
+      (await coreOnly.json()).message,
+      /^Modules: select at least one Vertical or Common module/,
+    );
+    const noActions = await catalog("draft", { ...freePlan, grants: {} });
+    assert.equal(noActions.status, 400);
+    assert.match(
+      (await noActions.json()).message,
+      /^Feature actions: select at least one action/,
+    );
+    const wrongFee = await catalog("draft", freePlan);
+    assert.equal(wrongFee.status, 400);
+    assert.match(
+      (await wrongFee.json()).message,
+      /^Fees: a One-time plan requires a License fee/,
+    );
+    const freeDraft = await catalog("draft", {
+      ...freePlan,
+      fees: [{ ...freePlan.fees[0], kind: "LICENSE", amount: "0" }],
+    });
+    assert.equal(
+      freeDraft.status,
+      201,
+      freeDraft.ok ? undefined : await freeDraft.text(),
+    );
+    assert.equal(
+      (await catalog("publish", { id: (await freeDraft.json()).id })).status,
+      201,
+    );
     const draft = await catalog("draft", plan);
     assert.equal(draft.status, 201);
     const draftId = (await draft.json()).id;

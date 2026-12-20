@@ -186,6 +186,7 @@ try {
           "014_initial_admin",
           "015_company_users",
           "016_single_admin",
+          "017_catalog_validation",
         ]) {
           await migrator.query(
             await readFile(

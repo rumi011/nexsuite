@@ -132,7 +132,11 @@ export class CompanyRegistry {
   async query(
     sql: string,
     values: unknown[],
-    messages?: { duplicate: string; invalid: string },
+    messages?: {
+      duplicate: string;
+      invalid: string;
+      validation?: ReadonlyMap<string, string>;
+    },
   ) {
     if (!this.pool) throw new ServiceUnavailableException();
     try {
@@ -152,8 +156,17 @@ export class CompanyRegistry {
           code === "22007" ||
           code === "22008" ||
           code === "P0002")
-      )
-        throw new BadRequestException(messages.invalid);
+      ) {
+        const constraint =
+          error instanceof Error && "constraint" in error
+            ? error.constraint
+            : undefined;
+        throw new BadRequestException(
+          (code === "23514" && typeof constraint === "string"
+            ? messages.validation?.get(constraint)
+            : undefined) ?? messages.invalid,
+        );
+      }
       throw new ServiceUnavailableException();
     }
   }

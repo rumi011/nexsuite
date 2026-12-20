@@ -167,6 +167,32 @@ function validate(operation: string, data: Record<string, unknown>) {
     }),
   };
 }
+const planValidationMessages: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    plan_modules_duplicate: "Modules: select each module only once.",
+    plan_modules_requires_service:
+      "Modules: select at least one Vertical or Common module. If none are listed, register one under Modules first.",
+    plan_modules_inactive: "Modules: select only active modules.",
+    plan_modules_mandatory: "Modules: include every mandatory module.",
+    plan_modules_dependencies:
+      "Modules: include the dependencies of every selected module.",
+    plan_grants_required:
+      "Feature actions: select at least one action. If no features are listed, register a feature for a selected module first.",
+    plan_grants_invalid:
+      "Feature actions: choose permitted actions for active features in selected modules and include their feature dependencies.",
+    plan_grants_mandatory:
+      "Feature actions: include an action for every mandatory feature.",
+    plan_fee_term_required:
+      "Fees: a One-time plan requires a License fee; a Monthly or Yearly plan requires a Subscription fee at the matching frequency.",
+    plan_fee_frequency:
+      "Fee frequency: Subscription fees must match a Monthly or Yearly plan; do not use Subscription for a One-time plan.",
+    plan_fee_addon_module:
+      "Add-on module: select an active optional module and include its dependencies.",
+    plan_fee_addon_period:
+      "Add-on dates: enter dates within the plan?s effective period.",
+  }),
+);
+
 @Controller("api/v1/auth/catalog")
 export class CatalogController {
   constructor(
@@ -214,6 +240,7 @@ export class CatalogController {
       {
         duplicate: "Catalog code, plan name or effective period conflicts.",
         invalid: "A catalog, dependency, fee or plan constraint was not met.",
+        validation: planValidationMessages,
       },
     );
     return result.rows[0];
