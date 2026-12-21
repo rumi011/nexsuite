@@ -81,6 +81,8 @@ export function CompanySidebar({
   onNavigate: () => void;
   onSectionOpen: () => void;
 }) {
+  const isCurrent = (href: string) =>
+    pathname === href || pathname.startsWith(href + "/");
   return (
     <>
       <div className="ns-nav-group ns-erp-workspace">
@@ -105,8 +107,8 @@ export function CompanySidebar({
           <div className="ns-nav-group ns-erp-section" key={title}>
             <p>{title}</p>
             {entries.map(({ label, pages }) => {
-              const active = pages.some(
-                (item) => companyPageHref(item) === pathname,
+              const active = pages.some((item) =>
+                isCurrent(companyPageHref(item)),
               );
               return (
                 <details
@@ -143,15 +145,11 @@ export function CompanySidebar({
                       return (
                         <li
                           key={item.slug}
-                          className={
-                            href === pathname ? "ns-current" : undefined
-                          }
+                          className={isCurrent(href) ? "ns-current" : undefined}
                         >
                           <Link
                             href={href}
-                            aria-current={
-                              href === pathname ? "page" : undefined
-                            }
+                            aria-current={isCurrent(href) ? "page" : undefined}
                             onClick={onNavigate}
                           >
                             {item.label}

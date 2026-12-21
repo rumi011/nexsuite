@@ -1,6 +1,4 @@
-import type { FormEvent } from "react";
-import { Button, Field, StatusBadge } from "../../components/admin-ui";
-import { ShortReference } from "../../components/list-tools";
+import { Button, StatusBadge } from "../../components/admin-ui";
 import { price, type Detail } from "./hajj-package-model";
 
 export function PackageDetails({
@@ -8,30 +6,16 @@ export function PackageDetails({
   busy,
   onSave,
   onRevise,
-  onSearch,
 }: {
   item: Detail;
   busy: boolean;
   onSave: (body: object) => void;
   onRevise: () => void;
-  onSearch: (query: string) => void;
 }) {
-  function selectPackage(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    onSave({
-      operation: "HOLD",
-      caseId: data.get("case"),
-      room: data.get("room"),
-      version: String(item.version),
-      upgrade: data.has("upgrade"),
-    });
-  }
   return (
     <>
       <section className="ns-card">
         <div className="ns-list-toolbar">
-          <h2>{item.name}</h2>
           <StatusBadge state={item.status} />
         </div>
         <p>
@@ -42,7 +26,45 @@ export function PackageDetails({
           Travel window: {item.travel_from} to {item.travel_to} ·{" "}
           {item.available} of {item.capacity} seats available
         </p>
-        <h3>Room options</h3>
+      </section>
+      <section className="ns-card">
+        <h2>Itinerary</h2>
+        <p className="ns-package-text">{item.itinerary}</p>
+      </section>
+      <section className="ns-card">
+        <h2>Accommodation</h2>
+        <dl className="ns-package-details">
+          {(
+            [
+              ["Makkah", item.makkah],
+              ["Madinah", item.madinah],
+              ["Aziziyah", item.aziziyah],
+            ] as const
+          ).map(([label, value]) =>
+            value ? (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd className="ns-package-text">{value}</dd>
+              </div>
+            ) : null,
+          )}
+        </dl>
+      </section>
+      <section className="ns-card">
+        <h2>Services</h2>
+        <dl className="ns-package-details">
+          <div>
+            <dt>Inclusions</dt>
+            <dd className="ns-package-text">{item.inclusions}</dd>
+          </div>
+          <div>
+            <dt>Exclusions</dt>
+            <dd className="ns-package-text">{item.exclusions}</dd>
+          </div>
+        </dl>
+      </section>
+      <section className="ns-card">
+        <h2>Room prices</h2>
         <div className="ns-table-wrap">
           <table className="ns-table">
             <thead>
@@ -70,27 +92,10 @@ export function PackageDetails({
             </tbody>
           </table>
         </div>
-        <dl className="ns-package-details">
-          {(
-            [
-              ["Itinerary", item.itinerary],
-              ["Makkah", item.makkah],
-              ["Madinah", item.madinah],
-              ["Aziziyah", item.aziziyah],
-              ["Inclusions", item.inclusions],
-              ["Exclusions", item.exclusions],
-              ["Terms", item.terms],
-            ] as const
-          ).map(
-            ([label, value]) =>
-              value && (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>{value}</dd>
-                </div>
-              ),
-          )}
-        </dl>
+      </section>
+      <section className="ns-card">
+        <h2>Terms</h2>
+        <p className="ns-package-text">{item.terms}</p>
         <div className="ns-list-toolbar">
           {item.canActivate && (
             <Button
@@ -145,81 +150,6 @@ export function PackageDetails({
               </li>
             ))}
           </ul>
-        </section>
-      )}
-      {item.cases && (
-        <section className="ns-card">
-          <h2>Optional pre-registration package hold</h2>
-          <p>Holds last 24 hours and do not confirm a booking.</p>
-          <Field label="Find pre-registered pilgrim">
-            <input
-              type="search"
-              maxLength={80}
-              onChange={(event) => onSearch(event.target.value)}
-            />
-          </Field>
-          {item.cases.length ? (
-            <form className="ns-registry-form" onSubmit={selectPackage}>
-              <Field label="Pre-registration">
-                <select name="case" required defaultValue="">
-                  <option value="">Select pre-registration</option>
-                  {item.cases.map((entry) => (
-                    <option key={entry.id} value={entry.id}>
-                      {entry.name} ({entry.id.slice(0, 8)})
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Room option">
-                <select name="room" required defaultValue="">
-                  <option value="">Select room</option>
-                  {item.rooms.map((room) => (
-                    <option key={room.line} value={room.line}>
-                      {room.label} ({price(item.currency, room.per_person)})
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <label>
-                <input type="checkbox" name="upgrade" /> Include the selected
-                room's optional upgrade
-              </label>
-              <Button disabled={busy}>Hold package</Button>
-            </form>
-          ) : (
-            <p>No eligible pre-registrations match.</p>
-          )}
-        </section>
-      )}
-      {!!item.holds?.length && (
-        <section className="ns-card">
-          <h2>Pre-registration price snapshots</h2>
-          <div className="ns-table-wrap">
-            <table className="ns-table">
-              <thead>
-                <tr>
-                  <th scope="col">Case</th>
-                  <th scope="col">Version</th>
-                  <th scope="col">Room</th>
-                  <th scope="col">Price held</th>
-                  <th scope="col">Hold expiry</th>
-                </tr>
-              </thead>
-              <tbody>
-                {item.holds.map((hold) => (
-                  <tr key={hold.id}>
-                    <td>
-                      <ShortReference>{hold.case_id}</ShortReference>
-                    </td>
-                    <td>{hold.version}</td>
-                    <td>{hold.room_label}</td>
-                    <td>{price(hold.currency, hold.price)}</td>
-                    <td>{new Date(hold.expires_at).toLocaleString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         </section>
       )}
     </>

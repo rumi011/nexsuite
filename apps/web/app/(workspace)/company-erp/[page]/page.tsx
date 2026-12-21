@@ -2,7 +2,7 @@
 import { PageHeading } from "../../../components/admin-ui";
 import { visibleCompanyMenu } from "../../../components/company-menu";
 import { requireSession } from "../../dashboard/session";
-import { HajjPackagesView } from "../../operations/hajj-packages-view";
+import { HajjPackageHolds } from "../../operations/hajj-package-holds";
 import { CrmView } from "../../operations/crm-view";
 import { OperationsView } from "../../operations/view";
 
@@ -27,7 +27,6 @@ export default async function CompanyErpPage({
   const item = group?.pages.find(({ slug }) => slug === page);
   if (!group || !item) notFound();
   if (item.team) redirect("/team");
-  if (item.hajjPackages && context.hajjPackages) return <HajjPackagesView />;
   if (item.crm && context.crmAreas?.includes(item.crm))
     return (
       <CrmView
@@ -41,12 +40,19 @@ export default async function CompanyErpPage({
     );
   if (item.operation)
     return (
-      <OperationsView
-        key={item.slug}
-        initialArea={item.operation}
-        title={item.label}
-        parent={group.label}
-      />
+      <>
+        <OperationsView
+          key={item.slug}
+          initialArea={item.operation}
+          title={item.label}
+          parent={group.label}
+        />
+        {page === "hajj-pre-registration" && context.hajjPackages && (
+          <div className="ns-feature-page">
+            <HajjPackageHolds />
+          </div>
+        )}
+      </>
     );
   return (
     <div className="ns-feature-page">

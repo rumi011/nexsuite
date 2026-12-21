@@ -1029,14 +1029,12 @@ dd {
   margin-block-end: 16px;
 }
 .ns-package-grid {
-  list-style: none;
-  margin: 0 0 18px;
-  padding: clamp(10px, 2vw, 18px);
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  background: var(--ns-tint);
-  border-radius: 14px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
 }
 .ns-package-card {
   min-width: 0;
@@ -1048,7 +1046,7 @@ dd {
   background: var(--ns-surface);
 }
 .ns-package-cover {
-  aspect-ratio: 16 / 9;
+  min-height: 4rem;
   border: 1px solid var(--ns-border);
   border-radius: 9px;
   background: var(--ns-canvas);
@@ -1091,6 +1089,18 @@ dd {
   padding: 12px;
   min-width: 0;
 }
+.ns-package-steps {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 2rem;
+  row-gap: 0.35rem;
+  padding-inline-start: 1.5rem;
+  color: var(--ns-muted);
+}
+.ns-package-steps [aria-current="step"] {
+  color: var(--ns-primary-hover);
+  font-weight: 700;
+}
 .ns-package-details {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
@@ -1098,6 +1108,10 @@ dd {
 }
 .ns-package-details dt {
   font-weight: 700;
+}
+.ns-package-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 1100px) {
