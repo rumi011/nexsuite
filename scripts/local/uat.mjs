@@ -274,6 +274,10 @@ async function startup() {
         NEX_PLATFORM_DATABASE_URL: roleUrl("platform_service"),
         NEX_BILLING_DATABASE_URL: roleUrl("billing_service"),
         NEX_MFA_KEY: roleSecret("local-mfa-storage"),
+        NEX_TRAVELLER_DOCUMENT_KEY: roleSecret(
+          "local-traveller-intake-encryption",
+        ),
+        NEX_TRAVELLER_LOOKUP_KEY: roleSecret("local-traveller-intake-lookup"),
       },
     },
   );

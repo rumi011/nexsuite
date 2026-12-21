@@ -48,8 +48,9 @@ export class CompanyUsersController {
     @Query("q") q: unknown,
     @Query("page") page: unknown,
   ) {
+    const limit = company === undefined ? 10 : 25;
     const offset =
-      page === undefined ? 0 : Number(field(page, /^\d{1,3}$/, 3)) * 25;
+      page === undefined ? 0 : Number(field(page, /^\d{1,3}$/, 3)) * limit;
     const search =
       q === undefined
         ? ""
@@ -65,7 +66,13 @@ export class CompanyUsersController {
         offset,
       ],
     );
-    return result.value;
+    if (company !== undefined) return result.value;
+    const { users } = result.value;
+    return {
+      ...result.value,
+      users: users.slice(0, limit),
+      hasNext: users.length > limit,
+    };
   }
   @Post()
   @Header("Cache-Control", "private, no-store")

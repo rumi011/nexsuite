@@ -42,7 +42,7 @@ export async function verifyBilling({
     modules: [...zeroPlan.modules, "operations"],
     grants: {
       ...zeroPlan.grants,
-      "operations.leads": ["View", "Create", "Edit Draft"],
+      "operations.leads": ["View", "Create", "Edit Draft", "Delete Draft"],
     },
   });
   const initial = await post(
@@ -125,8 +125,8 @@ export async function verifyBilling({
       ...plan.grants,
       "operations.branches": ["View", "Create"],
       "operations.customers": ["View", "Create"],
-      "operations.leads": ["View", "Create", "Edit Draft"],
-      "operations.travellers": ["View", "Create", "Edit Draft"],
+      "operations.leads": ["View", "Create", "Edit Draft", "Delete Draft"],
+      "operations.travellers": ["View", "Create", "Edit Draft", "Delete Draft"],
       "hajj.cases": ["View", "Create"],
       "umrah.cases": ["View", "Create"],
       "tour-operations.cases": ["View", "Create"],
@@ -373,6 +373,8 @@ export async function verifyBilling({
   assert.equal(leadRow.id, lead);
   assert.equal(leadRow.owner_id, activeOwner);
   assert.equal(leadRow.status, "Qualified");
+  const leadEdit = { ...leadInput, id: lead, status: "Converted" };
+  assert.equal((await ops("leads", "EDIT", leadEdit)).status, 400);
   const contactTraveller = await opsId(
     await ops("travellers", "CREATE", { lead, contactTravels: "true" }),
   );
@@ -388,7 +390,66 @@ export async function verifyBilling({
     name: "Independent traveller",
     email: "traveller@example.invalid",
   };
-  const directId = await opsId(await ops("travellers", "CREATE", direct));
+  const directId = await opsId(
+    await ops("travellers", "CREATE", {
+      ...direct,
+      identityType: "NID",
+      identityNumber: "SYNTHETICNID123",
+      passportNumber: "TESTP123",
+      passportIssue: "2020-01-01",
+      passportExpiry: "2028-01-01",
+      address: "Synthetic test address",
+    }),
+  );
+  const identifiers = await pool.query(
+    "SELECT kind, key_version, encode(ciphertext,'hex') AS ciphertext, octet_length(blind_index) AS index_size FROM public.traveller_intake_identifier WHERE tenant_id=$1 AND person_id=$2 ORDER BY kind",
+    [company, directId],
+  );
+  assert.deepEqual(
+    identifiers.rows.map(({ kind, key_version, index_size }) => ({
+      kind,
+      key_version,
+      index_size,
+    })),
+    [
+      { kind: "NID", key_version: 1, index_size: 32 },
+      { kind: "PASSPORT", key_version: 1, index_size: 32 },
+    ],
+  );
+  const listedDirect = await listOps("travellers", "Independent traveller");
+  const listedJson = await listedDirect.text();
+  assert.ok(
+    !listedJson.includes("SYNTHETICNID123") && !listedJson.includes("TESTP123"),
+  );
+  const duplicateDocument = await ops("travellers", "CREATE", {
+    name: "Different traveller",
+    email: "duplicate-document@example.invalid",
+    passportNumber: "testp123",
+  });
+  assert.equal((await duplicateDocument.json()).matches[0].id, directId);
+  assert.equal(
+    (
+      await ops("travellers", "CREATE", {
+        ...direct,
+        passportIssue: "2021-01-01",
+        passportExpiry: "2020-01-01",
+      })
+    ).status,
+    400,
+  );
+  const linkedContact = await opsId(
+    await ops("travellers", "CREATE", {
+      lead,
+      leadContact: "true",
+      name: "Linked-contact traveller",
+      address: "Fixture address",
+    }),
+  );
+  const linkedContactList = (
+    await (await listOps("travellers", "Linked-contact traveller")).json()
+  ).items;
+  assert.equal(linkedContactList[0].id, linkedContact);
+  assert.equal(linkedContactList[0].contact_name, "Travel lead fixture");
   const match = await ops("travellers", "CREATE", direct);
   assert.equal((await match.json()).matches[0].id, directId);
   await opsId(
@@ -402,6 +463,48 @@ export async function verifyBilling({
     await (await listOps("travellers", "Separate traveller")).json()
   ).items;
   assert.equal(travellers[0].leads[0].id, lead);
+  await opsId(await ops("leads", "EDIT", leadEdit));
+  const converted = await request(
+    "operations?area=leads&status=Converted&service=Hajj&owner=" +
+      activeOwner +
+      "&sort=name",
+    { cookie: memberCookie },
+  );
+  assert.equal(converted.status, 200);
+  assert.deepEqual(
+    (await converted.json()).items.map((item) => item.id),
+    [lead],
+  );
+  const linkedTravellers = await request(
+    "operations?area=travellers&linked=yes&contact=mobile&sort=name-desc",
+    { cookie: memberCookie },
+  );
+  assert.deepEqual(
+    (await linkedTravellers.json()).items.map((item) => item.id),
+    [otherTraveller],
+  );
+  assert.equal((await ops("leads", "DELETE", { id: lead })).status, 409);
+  assert.equal(
+    (await ops("travellers", "DELETE", { id: contactTraveller })).status,
+    409,
+  );
+  await opsId(await ops("travellers", "DELETE", { id: directId }));
+  assert.deepEqual(
+    (await (await listOps("travellers", "Edited traveller")).json()).items,
+    [],
+  );
+  const removable = await opsId(
+    await ops("leads", "CREATE", {
+      ...leadInput,
+      name: "Unlinked fixture",
+      email: "unlinked-lead@example.invalid",
+    }),
+  );
+  await opsId(await ops("leads", "DELETE", { id: removable }));
+  assert.deepEqual(
+    (await (await listOps("leads", "Unlinked fixture")).json()).items,
+    [],
+  );
   const noConversion = await pool.query(
     "SELECT (SELECT count(*)::int FROM public.service_case WHERE tenant_id=$1) AS cases, (SELECT count(*)::int FROM authority.subscription_invoice WHERE company_id=$1) AS invoices",
     [company],

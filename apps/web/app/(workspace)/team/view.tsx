@@ -1,6 +1,11 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
+import {
+  ListAction,
+  ListPagination,
+  ListSearch,
+} from "../../components/list-tools";
 import { CompanyPicker } from "../../components/company-picker";
 import {
   Button,
@@ -19,6 +24,7 @@ type Team = {
     reserved: number;
   };
   allowed?: Grant[];
+  hasNext?: boolean;
   users?: {
     id: string;
     login: string;
@@ -36,7 +42,7 @@ export function TeamView({ platform }: { platform: boolean }) {
   const [company, setCompany] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  const [data, setData] = useState<Team | null>(null);
+  const [data, setData] = useState<(Team & { page: number }) | null>(null);
   const [revision, setRevision] = useState(0);
   const [link, setLink] = useState("");
   const [error, setError] = useState("");
@@ -60,7 +66,7 @@ export function TeamView({ platform }: { platform: boolean }) {
               ? "Live company access is required."
               : "User status is unavailable.",
           );
-        setData(await response.json());
+        setData({ ...((await response.json()) as Team), page });
       })
       .catch((failure: Error) => {
         if (!controller.signal.aborted) setError(failure.message);
@@ -103,11 +109,6 @@ export function TeamView({ platform }: { platform: boolean }) {
       setBusy(false);
     }
   }
-  function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setQuery(String(new FormData(event.currentTarget).get("search") ?? ""));
-    setPage(0);
-  }
   const writable =
     data?.seats.state === "ACTIVE" || data?.seats.state === "TRIAL";
   return (
@@ -136,19 +137,16 @@ export function TeamView({ platform }: { platform: boolean }) {
         />
       ) : (
         <section className="ns-card">
-          <form className="ns-company-search" onSubmit={search}>
-            <Field label="Find a user">
-              <input
-                type="search"
-                name="search"
-                maxLength={80}
-                placeholder="Email or login identifier"
-              />
-            </Field>
-            <Button className="ns-secondary" disabled={busy}>
-              Search
-            </Button>
-          </form>
+          <div className="ns-list-toolbar">
+            <ListSearch
+              label="Find a user by email or login"
+              value={query}
+              onChange={(value) => {
+                setQuery(value);
+                setPage(0);
+              }}
+            />
+          </div>
         </section>
       )}
       {platform && !company && (
@@ -246,89 +244,128 @@ export function TeamView({ platform }: { platform: boolean }) {
         <section className="ns-card">
           <h2>Memberships</h2>
           {data.users.length === 0 && <p>No memberships match this search.</p>}
-          {data.users.map((user) => (
-            <div key={user.id}>
-              <p>
-                {user.email} ({user.login}) · {user.role} · {user.status}
-              </p>
-              {writable &&
-                !user.self &&
-                ["ACTIVE", "SUSPENDED"].includes(user.status) && (
-                  <>
-                    {user.status === "ACTIVE" && (
-                      <Button
-                        disabled={busy}
-                        onClick={() => void command("DISABLE", { id: user.id })}
-                      >
-                        Disable
-                      </Button>
-                    )}
-                    {user.status === "SUSPENDED" &&
-                      user.role === "USER" &&
-                      !user.grants.length && (
-                        <Button
-                          disabled={busy}
-                          onClick={() =>
-                            void command("RESTORE", { id: user.id })
-                          }
-                        >
-                          Restore
-                        </Button>
-                      )}
-                    <Button disabled={busy} onClick={() => setEdit(user.id)}>
-                      Request role or access
-                    </Button>
-                    {edit === user.id && (
-                      <form
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          const form = new FormData(event.currentTarget);
-                          void command("APPLY", {
-                            id: user.id,
-                            role: form.get("role"),
-                            grants: form
-                              .getAll("grant")
-                              .map((value) => JSON.parse(String(value))),
-                          });
-                        }}
-                      >
-                        <Field label="Role">
-                          <select name="role" defaultValue={user.role}>
-                            <option>USER</option>
-                            <option>ADMIN</option>
-                          </select>
-                        </Field>
-                        {data.allowed?.map((grant) => (
-                          <label key={grant.feature + ":" + grant.action}>
-                            <input
-                              type="checkbox"
-                              name="grant"
-                              value={JSON.stringify({
-                                feature: grant.feature,
-                                action: grant.action,
-                              })}
-                              defaultChecked={user.grants.some(
-                                (old) =>
-                                  old.feature === grant.feature &&
-                                  old.action === grant.action,
+          {!!data.users.length && (
+            <div className="ns-table-wrap">
+              <table className="ns-table ns-list-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Email</th>
+                    <th scope="col">Login</th>
+                    <th scope="col">Role</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.users.map((user) => (
+                    <tr key={user.id}>
+                      <td>{user.email}</td>
+                      <td>{user.login}</td>
+                      <td>{user.role}</td>
+                      <td>
+                        <StatusBadge state={user.status} />
+                      </td>
+                      <td>
+                        {writable &&
+                          !user.self &&
+                          ["ACTIVE", "SUSPENDED"].includes(user.status) && (
+                            <>
+                              {user.status === "ACTIVE" && (
+                                <Button
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void command("DISABLE", { id: user.id })
+                                  }
+                                >
+                                  Disable
+                                </Button>
                               )}
-                            />
-                            {grant.module} · {grant.feature} · {grant.action}
-                          </label>
-                        ))}
-                        <Button disabled={busy}>Save access</Button>
-                      </form>
-                    )}
-                  </>
-                )}
+                              {user.status === "SUSPENDED" &&
+                                user.role === "USER" &&
+                                !user.grants.length && (
+                                  <Button
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void command("RESTORE", { id: user.id })
+                                    }
+                                  >
+                                    Restore
+                                  </Button>
+                                )}
+                              <ListAction
+                                name="edit"
+                                label={"Edit role or access for " + user.email}
+                                unavailable={
+                                  busy ? "Operation in progress" : undefined
+                                }
+                                onClick={() => setEdit(user.id)}
+                              />
+                              {edit === user.id && (
+                                <form
+                                  onSubmit={(event) => {
+                                    event.preventDefault();
+                                    const form = new FormData(
+                                      event.currentTarget,
+                                    );
+                                    void command("APPLY", {
+                                      id: user.id,
+                                      role: form.get("role"),
+                                      grants: form
+                                        .getAll("grant")
+                                        .map((value) =>
+                                          JSON.parse(String(value)),
+                                        ),
+                                    });
+                                  }}
+                                >
+                                  <Field label="Role">
+                                    <select
+                                      name="role"
+                                      defaultValue={user.role}
+                                    >
+                                      <option>USER</option>
+                                      <option>ADMIN</option>
+                                    </select>
+                                  </Field>
+                                  {data.allowed?.map((grant) => (
+                                    <label
+                                      key={grant.feature + ":" + grant.action}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        name="grant"
+                                        value={JSON.stringify({
+                                          feature: grant.feature,
+                                          action: grant.action,
+                                        })}
+                                        defaultChecked={user.grants.some(
+                                          (old) =>
+                                            old.feature === grant.feature &&
+                                            old.action === grant.action,
+                                        )}
+                                      />
+                                      {grant.module} · {grant.feature} ·{" "}
+                                      {grant.action}
+                                    </label>
+                                  ))}
+                                  <Button disabled={busy}>Save access</Button>
+                                </form>
+                              )}
+                            </>
+                          )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          ))}
-          {page > 0 && (
-            <Button onClick={() => setPage(page - 1)}>Previous</Button>
           )}
-          {data.users.length === 25 && page < 999 && (
-            <Button onClick={() => setPage(page + 1)}>Next</Button>
-          )}
+          <ListPagination
+            page={data.page}
+            hasNext={Boolean(data.hasNext) && data.page < 999}
+            count={data.users.length}
+            onChange={setPage}
+          />
         </section>
       )}
       {Boolean(data?.changes?.length) && data?.changes && (

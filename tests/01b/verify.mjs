@@ -165,6 +165,8 @@ export async function verifyAuth(
       NEX_PLATFORM_DATABASE_URL: platformUrl.href,
       NEX_BILLING_DATABASE_URL: billingUrl.href,
       NEX_MFA_KEY: key.toString("hex"),
+      NEX_TRAVELLER_DOCUMENT_KEY: randomBytes(32).toString("hex"),
+      NEX_TRAVELLER_LOOKUP_KEY: randomBytes(32).toString("hex"),
       NEX_WEB_ORIGIN: origin,
       NEX_LOCAL_REVIEW_DIAGNOSTICS: review ? "1" : "0",
     },

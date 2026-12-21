@@ -1,6 +1,6 @@
 ﻿"use client";
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Button,
   Feedback,
@@ -9,11 +9,22 @@ import {
   StatusBadge,
 } from "../../components/admin-ui";
 
+import {
+  ListAction,
+  ListFilters,
+  ListIcon,
+  ListPagination,
+  ListSearch,
+  ShortReference,
+} from "../../components/list-tools";
+
 const url = "/api/v1/auth/operations";
+const statuses = ["New", "Contacted", "Qualified", "Lost", "Converted"];
+const services = ["Hajj", "Umrah", "Tour", "Student"];
 const transitions: Record<string, string[]> = {
   New: ["Contacted", "Lost"],
   Contacted: ["Qualified", "Lost"],
-  Qualified: ["Lost"],
+  Qualified: ["Lost", "Converted"],
   Lost: ["Contacted"],
 };
 type Area = "leads" | "travellers";
@@ -33,9 +44,16 @@ type Row = {
   notes?: string;
   reason?: string;
   dob?: string;
-  nationality?: string;
+  address?: string;
+  passport_issue?: string;
+  passport_expiry?: string;
+  identity_on_file?: "NID" | "BIRTH";
+  passport_on_file?: boolean;
+  contact_name?: string;
   leads?: Row[];
   kind?: string;
+  has_travellers?: boolean;
+  deletable?: boolean;
 };
 type Listing = {
   items: Row[];
@@ -43,9 +61,11 @@ type Listing = {
   canCreate: boolean;
   canEdit: boolean;
   canLink: boolean;
+  canDelete: boolean;
+  hasNext: boolean;
 };
 type Panel = {
-  mode: "view" | "create" | "edit" | "status" | "link";
+  mode: "view" | "create" | "edit";
   row?: Row;
 };
 type RequestFields = Record<string, string>;
@@ -54,20 +74,27 @@ const contact = (row: Row) =>
 
 export function CrmView({
   area,
-  canOpenTravellers,
-  legacyCustomers,
+  canReadLeads,
+  initialLead,
 }: {
   area: Area;
-  canOpenTravellers: boolean;
-  legacyCustomers: boolean;
+  canReadLeads: boolean;
+  initialLead?: string;
 }) {
   const leads = area === "leads";
   const singular = leads ? "Lead" : "Traveller";
-  const [listing, setListing] = useState<Listing>();
+  const [listing, setListing] = useState<Listing & { page: number }>();
   const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [showFilters, setShowFilters] = useState(false);
+  const [leadStatus, setLeadStatus] = useState("New");
+  const [deleteRow, setDeleteRow] = useState<Row>();
+  const deleteDialog = useRef<HTMLDialogElement>(null);
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
-  const [panel, setPanel] = useState<Panel>();
+  const [panel, setPanel] = useState<Panel | undefined>(
+    initialLead && canReadLeads ? { mode: "create" } : undefined,
+  );
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -76,27 +103,100 @@ export function CrmView({
     payload: RequestFields;
   }>();
   const [reuseContact, setReuseContact] = useState(false);
+  const [leadQuery, setLeadQuery] = useState(initialLead ?? "");
+  const [leadId, setLeadId] = useState(initialLead ?? "");
+  const [draftContact, setDraftContact] = useState({
+    name: "",
+    mobile: "",
+    email: "",
+  });
+  const initiallyImported = useRef(false);
+  const [leadOptions, setLeadOptions] = useState<Row[]>([]);
+  const pickingLead =
+    !leads &&
+    canReadLeads &&
+    panel?.mode === "create" &&
+    listing?.canCreate === true;
   const [service, setService] = useState("Hajj");
   useEffect(() => {
     const abort = new AbortController();
     fetch(
-      url + "?" + new URLSearchParams({ area, q: query, page: String(page) }),
+      url +
+        "?" +
+        new URLSearchParams({ ...filters, area, q: query, page: String(page) }),
       { signal: abort.signal, cache: "no-store" },
     )
       .then(async (response) => {
         if (!response.ok) throw new Error("These records are unavailable.");
-        setListing(await response.json());
+        setListing({ ...((await response.json()) as Listing), page });
       })
       .catch(() => {
         if (!abort.signal.aborted) setError("Could not load these records.");
       });
     return () => abort.abort();
-  }, [area, query, page, revision]);
+  }, [area, query, page, revision, filters]);
+
+  useEffect(() => {
+    if (!pickingLead) return;
+    const abort = new AbortController();
+    Promise.all(
+      ["Qualified", "Converted"].map(async (status) => {
+        const response = await fetch(
+          url +
+            "?" +
+            new URLSearchParams({ area: "leads", q: leadQuery, status }),
+          { signal: abort.signal, cache: "no-store" },
+        );
+        if (!response.ok) throw new Error();
+        return ((await response.json()) as Listing).items;
+      }),
+    )
+      .then((groups) => {
+        const options = groups.flat();
+        setLeadOptions(options);
+        if (
+          initialLead &&
+          leadQuery === initialLead &&
+          !initiallyImported.current
+        ) {
+          initiallyImported.current = true;
+          const selected = options.find((item) => item.id === initialLead);
+          if (selected)
+            setDraftContact({
+              name: selected.name,
+              mobile: selected.mobile ?? "",
+              email: selected.email ?? "",
+            });
+          else {
+            setLeadId("");
+            setError("This Lead is not available for Traveller intake.");
+          }
+        }
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setError("Could not load available Leads.");
+      });
+    return () => abort.abort();
+  }, [pickingLead, leadQuery, initialLead]);
+
+  function updateFilter(name: string, value: string) {
+    setFilters((previous) => ({ ...previous, [name]: value }));
+    setPage(0);
+  }
 
   function open(next: Panel) {
     setPanel(next);
     setService(next.row?.service ?? "Hajj");
+    setLeadStatus(next.row?.status ?? "New");
     setReuseContact(false);
+    setDraftContact({
+      name: next.row?.name ?? "",
+      mobile: next.row?.mobile ?? "",
+      email: next.row?.email ?? "",
+    });
+    setLeadId("");
+    setLeadQuery("");
+    setLeadOptions([]);
     setDuplicates(undefined);
     setNotice("");
     setError("");
@@ -123,7 +223,13 @@ export function CrmView({
       setPanel(undefined);
       setDuplicates(undefined);
       setRevision((n) => n + 1);
-      setNotice("Saved.");
+      setNotice(
+        payload.operation === "DELETE"
+          ? "Record deleted."
+          : payload.lead
+            ? "Traveller linked. Open Edit on the Lead and select Converted when ready."
+            : "Saved.",
+      );
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Unable to save.");
     } finally {
@@ -137,22 +243,8 @@ export function CrmView({
     const fields = Object.fromEntries(
       new FormData(event.currentTarget),
     ) as RequestFields;
-    if (panel.mode === "link" && panel.row) {
-      void save({
-        ...fields,
-        area: "travellers",
-        operation: "CREATE",
-        lead: panel.row.id,
-        contactTravels: String(reuseContact),
-      });
-      return;
-    }
-    const operation =
-      panel.mode === "edit"
-        ? "EDIT"
-        : panel.mode === "status"
-          ? "STATUS"
-          : "CREATE";
+    if (fields.lead && reuseContact) fields.leadContact = "true";
+    const operation = panel.mode === "edit" ? "EDIT" : "CREATE";
     void save({
       ...fields,
       area,
@@ -162,7 +254,7 @@ export function CrmView({
   }
 
   const row = panel?.row;
-  const travellerForm = !leads || panel?.mode === "link";
+  const travellerForm = !leads;
   return (
     <div className="ns-feature-page">
       <PageHeading
@@ -173,35 +265,19 @@ export function CrmView({
             ? "Register and qualify enquiries."
             : "Find people and link them to enquiries before booking."
         }
-        action={
-          listing?.canCreate ? (
-            <Button onClick={() => open({ mode: "create" })}>
-              New {singular}
-            </Button>
-          ) : null
-        }
       />
-      {!leads && legacyCustomers && (
-        <p>
-          <Link href="/operations">Open customer records</Link>
-        </p>
-      )}
       {error && <Feedback error>{error}</Feedback>}
       {notice && <Feedback>{notice}</Feedback>}
-      {panel && (
+      {panel && (panel.mode !== "create" || listing?.canCreate) && (
         <section className="ns-card">
           <h2>
-            {panel.mode === "link"
-              ? "Add Traveller from lead"
-              : panel.mode === "status"
-                ? "Change lead status"
-                : (panel.mode === "create"
-                    ? "New"
-                    : panel.mode === "edit"
-                      ? "Edit"
-                      : "View") +
-                  " " +
-                  singular}
+            {(panel.mode === "create"
+              ? "New"
+              : panel.mode === "edit"
+                ? "Edit"
+                : "View") +
+              " " +
+              singular}
           </h2>
           {panel.mode === "view" && row ? (
             <dl>
@@ -226,8 +302,16 @@ export function CrmView({
                 <>
                   <dt>Date of birth</dt>
                   <dd>{row.dob || "—"}</dd>
-                  <dt>Nationality</dt>
-                  <dd>{row.nationality || "—"}</dd>
+                  <dt>Address</dt>
+                  <dd>{row.address || "-"}</dd>
+                  <dt>Identity number</dt>
+                  <dd>{row.identity_on_file ? "On file" : "Not provided"}</dd>
+                  <dt>Passport</dt>
+                  <dd>{row.passport_on_file ? "On file" : "Not provided"}</dd>
+                  <dt>Passport dates</dt>
+                  <dd>
+                    {row.passport_issue || "-"} / {row.passport_expiry || "-"}
+                  </dd>
                   <dt>Lead contacts</dt>
                   <dd>
                     {row.leads
@@ -243,22 +327,47 @@ export function CrmView({
               onSubmit={submit}
               key={panel.mode + (row?.id ?? "")}
             >
-              {panel.mode === "status" ? (
+              {pickingLead && (
                 <>
-                  <Field label="Status">
-                    <select name="status" required>
-                      {(transitions[row?.status ?? ""] ?? []).map((status) => (
-                        <option key={status}>{status}</option>
+                  <Field label="Find a Lead (optional)">
+                    <input
+                      type="search"
+                      maxLength={80}
+                      value={leadQuery}
+                      onChange={(event) => {
+                        setLeadQuery(event.target.value);
+                        setLeadId("");
+                        setReuseContact(false);
+                      }}
+                    />
+                  </Field>
+                  <Field label="Linked Lead">
+                    <select
+                      name="lead"
+                      value={leadId}
+                      onChange={(event) => {
+                        setLeadId(event.target.value);
+                        setReuseContact(false);
+                        const selected = leadOptions.find(
+                          (item) => item.id === event.target.value,
+                        );
+                        if (selected)
+                          setDraftContact({
+                            name: selected.name,
+                            mobile: selected.mobile ?? "",
+                            email: selected.email ?? "",
+                          });
+                      }}
+                    >
+                      <option value="">No linked Lead</option>
+                      {leadOptions.map((lead) => (
+                        <option key={lead.id} value={lead.id}>
+                          {lead.name} ({lead.id.slice(0, 8)})
+                        </option>
                       ))}
                     </select>
                   </Field>
-                  <Field label="Reason (required for Lost or reopening)">
-                    <input name="reason" maxLength={250} />
-                  </Field>
-                </>
-              ) : (
-                <>
-                  {panel.mode === "link" && (
+                  {leadId && (
                     <label>
                       <input
                         type="checkbox"
@@ -267,129 +376,226 @@ export function CrmView({
                           setReuseContact(event.target.checked)
                         }
                       />{" "}
-                      The lead contact is travelling
+                      Use the Lead as the contact person
                     </label>
                   )}
-                  {(!reuseContact || panel.mode !== "link") && (
-                    <>
-                      <Field label="Name">
-                        <input
-                          name="name"
-                          maxLength={150}
-                          defaultValue={panel.mode === "edit" ? row?.name : ""}
-                          required
-                        />
-                      </Field>
-                      <Field label="Mobile / WhatsApp">
-                        <input
-                          name="mobile"
-                          type="tel"
-                          maxLength={20}
-                          defaultValue={
-                            panel.mode === "edit" ? row?.mobile : ""
-                          }
-                        />
-                      </Field>
-                      <Field label="Email">
-                        <input
-                          name="email"
-                          type="email"
-                          maxLength={254}
-                          defaultValue={panel.mode === "edit" ? row?.email : ""}
-                        />
-                      </Field>
-                    </>
+                </>
+              )}
+              <Field label="Full name">
+                <input
+                  name="name"
+                  maxLength={150}
+                  value={draftContact.name}
+                  onChange={(e) =>
+                    setDraftContact({ ...draftContact, name: e.target.value })
+                  }
+                  required
+                />
+              </Field>
+              {!reuseContact && (
+                <>
+                  <Field label="Mobile / WhatsApp">
+                    <input
+                      type="tel"
+                      name="mobile"
+                      maxLength={20}
+                      value={draftContact.mobile}
+                      onChange={(e) =>
+                        setDraftContact({
+                          ...draftContact,
+                          mobile: e.target.value,
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field label="Email">
+                    <input
+                      type="email"
+                      name="email"
+                      maxLength={254}
+                      value={draftContact.email}
+                      onChange={(e) =>
+                        setDraftContact({
+                          ...draftContact,
+                          email: e.target.value,
+                        })
+                      }
+                    />
+                  </Field>
+                  {row?.contact_name && (
+                    <p>Linked contact: {row.contact_name}</p>
                   )}
-                  {travellerForm ? (
-                    <>
-                      <Field label="Date of birth (optional)">
-                        <input
-                          type="date"
-                          name="dob"
-                          defaultValue={panel.mode === "edit" ? row?.dob : ""}
-                        />
-                      </Field>
-                      <Field label="Nationality (optional, two-letter country code)">
-                        <input
-                          name="nationality"
-                          maxLength={2}
-                          pattern="[A-Z]{2}"
-                          defaultValue={
-                            panel.mode === "edit" ? row?.nationality : ""
+                </>
+              )}
+              {travellerForm ? (
+                <>
+                  <Field label="Date of birth (optional)">
+                    <input type="date" name="dob" defaultValue={row?.dob} />
+                  </Field>
+                  <Field label="Address (optional)">
+                    <textarea
+                      name="address"
+                      maxLength={300}
+                      defaultValue={row?.address}
+                    />
+                  </Field>
+                  <Field label="Identity type (optional)">
+                    <select
+                      name="identityType"
+                      defaultValue={row?.identity_on_file ?? ""}
+                    >
+                      <option value="">Select type</option>
+                      <option value="NID">NID</option>
+                      <option value="BIRTH">Birth registration</option>
+                    </select>
+                  </Field>
+                  <Field label="Identity number (optional)">
+                    <input
+                      name="identityNumber"
+                      maxLength={30}
+                      pattern="[A-Za-z0-9]{1,30}"
+                      autoComplete="off"
+                      placeholder={
+                        row?.identity_on_file
+                          ? "On file; leave blank to keep"
+                          : undefined
+                      }
+                    />
+                  </Field>
+                  <Field label="Passport number (optional)">
+                    <input
+                      name="passportNumber"
+                      maxLength={20}
+                      pattern="[A-Za-z0-9]{1,20}"
+                      autoComplete="off"
+                      placeholder={
+                        row?.passport_on_file
+                          ? "On file; leave blank to keep"
+                          : undefined
+                      }
+                    />
+                  </Field>
+                  <Field label="Passport issue date (optional)">
+                    <input
+                      type="date"
+                      name="passportIssue"
+                      defaultValue={row?.passport_issue}
+                    />
+                  </Field>
+                  <Field label="Passport expiry date (optional)">
+                    <input
+                      type="date"
+                      name="passportExpiry"
+                      defaultValue={row?.passport_expiry}
+                    />
+                  </Field>
+                </>
+              ) : (
+                <>
+                  <Field label="Status">
+                    <select
+                      name="status"
+                      value={leadStatus}
+                      disabled={panel.mode === "create"}
+                      onChange={(event) => setLeadStatus(event.target.value)}
+                    >
+                      {statuses.map((status) => (
+                        <option
+                          key={status}
+                          disabled={
+                            status !== (row?.status ?? "New") &&
+                            (!(transitions[row?.status ?? ""] ?? []).includes(
+                              status,
+                            ) ||
+                              (status === "Converted" && !row?.has_travellers))
                           }
-                        />
-                      </Field>
-                    </>
-                  ) : (
-                    <>
-                      <Field label="Interested service">
-                        <select
-                          name="service"
-                          value={service}
-                          onChange={(event) => setService(event.target.value)}
                         >
-                          {["Hajj", "Umrah", "Tour", "Student"].map((item) => (
-                            <option key={item}>{item}</option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field label="Requirement">
-                        <textarea
-                          name="requirement"
-                          maxLength={500}
-                          defaultValue={row?.requirement}
+                          {status}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  {panel.mode === "edit" &&
+                    (leadStatus === "Lost" ||
+                      (row?.status === "Lost" &&
+                        leadStatus === "Contacted")) && (
+                      <Field label="Reason">
+                        <input
+                          name="reason"
+                          maxLength={250}
+                          defaultValue={
+                            leadStatus === row?.status ? row?.reason : undefined
+                          }
                           required
                         />
                       </Field>
-                      {service !== "Student" && (
-                        <Field label="Traveller count (optional)">
-                          <input
-                            name="travellers"
-                            type="number"
-                            min="1"
-                            max="999999999"
-                            defaultValue={row?.travellers}
-                          />
-                        </Field>
-                      )}
-                      <Field label="Lead source">
-                        <select
-                          name="source"
-                          defaultValue={row?.source ?? ""}
-                          required
-                        >
-                          <option value="">Select source</option>
-                          {[
-                            "Walk-in",
-                            "Referral",
-                            "Web",
-                            "Social",
-                            "Phone",
-                            "Other",
-                          ].map((item) => (
-                            <option key={item}>{item}</option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field label="Assigned to">
-                        <select name="owner" defaultValue={row?.owner_id ?? ""}>
-                          <option value="">Me (default)</option>
-                          {listing?.owners.map((owner) => (
-                            <option key={owner.id} value={owner.id}>
-                              {owner.name}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field label="Notes">
-                        <textarea
-                          name="notes"
-                          maxLength={500}
-                          defaultValue={row?.notes}
-                        />
-                      </Field>
-                    </>
+                    )}
+                  <Field label="Interested service">
+                    <select
+                      name="service"
+                      value={service}
+                      onChange={(event) => setService(event.target.value)}
+                    >
+                      {services.map((item) => (
+                        <option key={item}>{item}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Requirement">
+                    <textarea
+                      name="requirement"
+                      maxLength={500}
+                      defaultValue={row?.requirement}
+                      required
+                    />
+                  </Field>
+                  {service !== "Student" && (
+                    <Field label="Traveller count (optional)">
+                      <input
+                        name="travellers"
+                        type="number"
+                        min="1"
+                        max="999999999"
+                        defaultValue={row?.travellers}
+                      />
+                    </Field>
                   )}
+                  <Field label="Lead source">
+                    <select
+                      name="source"
+                      defaultValue={row?.source ?? ""}
+                      required
+                    >
+                      <option value="">Select source</option>
+                      {[
+                        "Walk-in",
+                        "Referral",
+                        "Web",
+                        "Social",
+                        "Phone",
+                        "Other",
+                      ].map((item) => (
+                        <option key={item}>{item}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Assigned to">
+                    <select name="owner" defaultValue={row?.owner_id ?? ""}>
+                      <option value="">Me (default)</option>
+                      {listing?.owners.map((owner) => (
+                        <option key={owner.id} value={owner.id}>
+                          {owner.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Notes">
+                    <textarea
+                      name="notes"
+                      maxLength={500}
+                      defaultValue={row?.notes}
+                    />
+                  </Field>
                 </>
               )}
               <Button disabled={busy}>Save</Button>
@@ -411,7 +617,7 @@ export function CrmView({
               <ul>
                 {duplicates.entries.map((item) => (
                   <li key={item.id}>
-                    {item.name} · {item.kind} · {item.id}
+                    {item.name} <ShortReference>{item.id}</ShortReference>
                     {duplicates.payload.area === "travellers" && (
                       <Button
                         disabled={busy}
@@ -448,22 +654,127 @@ export function CrmView({
         </section>
       )}
       <section className="ns-card">
-        <Field label="Search name, contact or ID">
-          <input
-            type="search"
-            maxLength={80}
+        <div className="ns-list-toolbar ns-list-toolbar-end">
+          <ListSearch
+            label="Search name, contact or ID"
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
+            onChange={(value) => {
+              setQuery(value);
               setPage(0);
             }}
           />
-        </Field>
+          <ListAction
+            name="filter"
+            label="Filters"
+            expanded={showFilters}
+            controls="crm-list-filters"
+            onClick={() => setShowFilters((shown) => !shown)}
+          />
+          {listing?.canCreate && (
+            <Button onClick={() => open({ mode: "create" })}>
+              <ListIcon name="add" /> New {singular}
+            </Button>
+          )}
+        </div>
+        {showFilters && (
+          <ListFilters id="crm-list-filters">
+            {leads ? (
+              <>
+                <Field label="Status">
+                  <select
+                    value={filters.status ?? ""}
+                    onChange={(e) => updateFilter("status", e.target.value)}
+                  >
+                    <option value="">All statuses</option>
+                    {statuses.map((value) => (
+                      <option key={value}>{value}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Service">
+                  <select
+                    value={filters.service ?? ""}
+                    onChange={(e) => updateFilter("service", e.target.value)}
+                  >
+                    <option value="">All services</option>
+                    {services.map((value) => (
+                      <option key={value}>{value}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Assigned to">
+                  <select
+                    value={filters.owner ?? ""}
+                    onChange={(e) => updateFilter("owner", e.target.value)}
+                  >
+                    <option value="">All owners</option>
+                    {listing?.owners.map(({ id, name }) => (
+                      <option key={id} value={id}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </>
+            ) : (
+              <>
+                <Field label="Contact method">
+                  <select
+                    value={filters.contact ?? ""}
+                    onChange={(e) => updateFilter("contact", e.target.value)}
+                  >
+                    <option value="">All contacts</option>
+                    <option value="email">Email</option>
+                    <option value="mobile">Mobile / WhatsApp</option>
+                  </select>
+                </Field>
+                <Field label="Lead link">
+                  <select
+                    value={filters.linked ?? ""}
+                    onChange={(e) => updateFilter("linked", e.target.value)}
+                  >
+                    <option value="">Any link</option>
+                    <option value="yes">Linked to lead</option>
+                    <option value="no">Not linked to lead</option>
+                  </select>
+                </Field>
+              </>
+            )}
+            <Field label="Sort by">
+              <select
+                value={filters.sort ?? ""}
+                onChange={(e) => updateFilter("sort", e.target.value)}
+              >
+                {leads ? (
+                  <>
+                    <option value="">Newest first</option>
+                    <option value="oldest">Oldest first</option>
+                    <option value="name">Name A-Z</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="">Name A-Z</option>
+                    <option value="name-desc">Name Z-A</option>
+                  </>
+                )}
+              </select>
+            </Field>
+            <Button
+              type="button"
+              onClick={() => {
+                setFilters({});
+                setPage(0);
+              }}
+            >
+              Clear filters
+            </Button>
+          </ListFilters>
+        )}
         {!listing && !error && <Feedback>Loading records…</Feedback>}
         {listing?.items.length === 0 && <p>No matching records.</p>}
         {!!listing?.items.length && (
           <div className="ns-table-wrap">
-            <table className="ns-table">
+            <table className="ns-table ns-list-table">
               <thead>
                 <tr>
                   {(leads
@@ -488,8 +799,12 @@ export function CrmView({
               <tbody>
                 {listing.items.map((item) => (
                   <tr key={item.id}>
-                    {leads && <td>{item.id}</td>}
-                    <td>{item.name}</td>
+                    {leads && (
+                      <td>
+                        <ShortReference>{item.id}</ShortReference>
+                      </td>
+                    )}
+                    <td className="ns-list-primary">{item.name}</td>
                     <td>{contact(item)}</td>
                     {leads ? (
                       <>
@@ -510,32 +825,54 @@ export function CrmView({
                       </td>
                     )}
                     <td>
-                      <Button onClick={() => open({ mode: "view", row: item })}>
-                        View
-                      </Button>
-                      {listing.canEdit && (
-                        <Button
-                          onClick={() => open({ mode: "edit", row: item })}
-                        >
-                          Edit
-                        </Button>
-                      )}
-                      {leads && listing.canEdit && (
-                        <Button
-                          onClick={() => open({ mode: "status", row: item })}
-                        >
-                          Change status
-                        </Button>
-                      )}
-                      {leads &&
-                        item.status === "Qualified" &&
-                        listing.canLink && (
-                          <Button
-                            onClick={() => open({ mode: "link", row: item })}
-                          >
-                            Add Traveller
-                          </Button>
+                      <div className="ns-row-actions">
+                        <ListAction
+                          name="view"
+                          label={"View " + item.name}
+                          onClick={() => open({ mode: "view", row: item })}
+                        />
+                        {listing.canEdit && (
+                          <ListAction
+                            name="edit"
+                            label={"Edit " + item.name}
+                            onClick={() => open({ mode: "edit", row: item })}
+                          />
                         )}
+                        {leads &&
+                          listing.canLink &&
+                          ["Qualified", "Converted"].includes(
+                            item.status ?? "",
+                          ) && (
+                            <Link
+                              className="ns-list-action"
+                              href={
+                                "/company-erp/customers?lead=" +
+                                encodeURIComponent(item.id)
+                              }
+                              title="Convert to Traveller"
+                              aria-label={"Convert to Traveller: " + item.name}
+                            >
+                              <ListIcon name="add" />
+                            </Link>
+                          )}
+                        <ListAction
+                          name="delete"
+                          label={"Delete " + item.name}
+                          unavailable={
+                            !listing.canDelete
+                              ? "Not licensed"
+                              : !item.deletable
+                                ? "Linked business records must be preserved"
+                                : busy
+                                  ? "Operation in progress"
+                                  : undefined
+                          }
+                          onClick={() => {
+                            setDeleteRow(item);
+                            deleteDialog.current?.showModal();
+                          }}
+                        />
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -543,18 +880,37 @@ export function CrmView({
             </table>
           </div>
         )}
-        {page > 0 && (
-          <Button onClick={() => setPage(page - 1)}>Previous</Button>
-        )}
-        {listing?.items.length === 25 && (
-          <Button onClick={() => setPage(page + 1)}>Next</Button>
-        )}
-        {leads && canOpenTravellers && (
-          <p>
-            <Link href="/company-erp/customers">Open Travellers</Link>
-          </p>
+        {listing && (
+          <ListPagination
+            page={listing.page}
+            hasNext={listing.hasNext && listing.page < 999}
+            count={listing.items.length}
+            onChange={setPage}
+          />
         )}
       </section>
+      <dialog
+        ref={deleteDialog}
+        aria-labelledby="crm-delete-title"
+        className="ns-dialog"
+      >
+        <h2 id="crm-delete-title">Delete {singular}?</h2>
+        <p>
+          {deleteRow?.name} will be removed from this list. Linked business
+          records cannot be deleted.
+        </p>
+        <form method="dialog">
+          <Button autoFocus>Cancel</Button>
+          <Button
+            onClick={() => {
+              if (deleteRow)
+                void save({ area, operation: "DELETE", id: deleteRow.id });
+            }}
+          >
+            Delete
+          </Button>
+        </form>
+      </dialog>
     </div>
   );
 }

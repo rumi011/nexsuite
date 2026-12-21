@@ -14,10 +14,18 @@ import { IdentityService } from "./identity";
 
 const areas = new Set(["branches", "customers", "hajj", "umrah", "travel"]);
 const crmAreas = new Set(["leads", "travellers"]);
-const crmCommands = new Set(["CREATE", "EDIT", "STATUS"]);
+const crmCommands = new Set(["CREATE", "EDIT", "STATUS", "DELETE"]);
 const commands = new Set(["BRANCH", "CUSTOMER", "SEASON", "CASE", "REGISTER"]);
 const key = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const date = /^\d{4}-\d{2}-\d{2}$/;
+const intakeOnly = new Set([
+  "identityType",
+  "identityNumber",
+  "passportNumber",
+  "passportIssue",
+  "passportExpiry",
+  "leadContact",
+]);
 const fields: Readonly<Record<string, readonly [number, RegExp?]>> = {
   name: [150],
   lead: [36, key],
@@ -28,8 +36,13 @@ const fields: Readonly<Record<string, readonly [number, RegExp?]>> = {
   reason: [250],
   source: [10],
   travellers: [9, /^[1-9][0-9]*$/],
-  status: [10, /^(New|Contacted|Qualified|Lost)$/],
-  nationality: [2, /^[A-Z]{2}$/],
+  status: [10, /^(New|Contacted|Qualified|Lost|Converted)$/],
+  leadContact: [5, /^(true|false)$/],
+  identityType: [5, /^(NID|BIRTH)$/],
+  identityNumber: [30, /^[A-Za-z0-9]{1,30}$/],
+  passportNumber: [20, /^[A-Za-z0-9]{1,20}$/],
+  passportIssue: [10, date],
+  passportExpiry: [10, date],
   code: [20],
   address: [300],
   email: [254],
@@ -58,7 +71,7 @@ export class OperationsController {
   private async execute(
     cookie: string | undefined,
     operation: string,
-    body: object,
+    body: Record<string, unknown>,
     crm = false,
   ) {
     const token = cookie?.match(
@@ -76,11 +89,12 @@ export class OperationsController {
 
   @Get()
   @Header("Cache-Control", "private, no-store")
-  list(
+  async list(
     @Headers("cookie") cookie: string | undefined,
     @Query("area") area: string,
     @Query("q") q: string = "",
     @Query("page") page: string = "0",
+    @Query() filters: Record<string, unknown> = {},
   ) {
     if (area === "capabilities")
       return this.execute(cookie, "CAPABILITIES", {});
@@ -91,16 +105,40 @@ export class OperationsController {
       !/^\d{1,3}$/.test(page)
     )
       throw new BadRequestException("Check the search fields.");
-    return this.execute(
+    const options: Record<string, string> = {};
+    if (crmAreas.has(area)) {
+      for (const [name, pattern] of Object.entries({
+        status: /^(New|Contacted|Qualified|Lost|Converted)$/,
+        service: /^(Hajj|Umrah|Tour|Student)$/,
+        owner: key,
+        contact: /^(email|mobile)$/,
+        linked: /^(yes|no)$/,
+        sort: /^(recent|oldest|name|name-desc)$/,
+      })) {
+        const value = filters[name];
+        if (value === undefined || value === "") continue;
+        if (typeof value !== "string" || !pattern.test(value))
+          throw new BadRequestException("Check the " + name + " filter.");
+        options[name] = value;
+      }
+    }
+    const limit = 10;
+    const result = await this.execute(
       cookie,
       "LIST",
       {
+        ...options,
         area,
         q: q.trim(),
-        offset: Number(page) * 25,
+        offset: Number(page) * limit,
       },
       crmAreas.has(area),
     );
+    return {
+      ...result,
+      items: result.items.slice(0, limit),
+      hasNext: result.items.length > limit,
+    };
   }
 
   @Post()
@@ -124,6 +162,12 @@ export class OperationsController {
       throw new BadRequestException("Unrecognized operations request.");
     const body: Record<string, string> = { area: raw.area };
     for (const [field, [maximum, pattern]] of Object.entries(fields)) {
+      if (
+        intakeOnly.has(field) &&
+        (raw.area !== "travellers" ||
+          !["CREATE", "EDIT"].includes(raw.operation))
+      )
+        continue;
       const value = raw[field];
       if (value === undefined || value === "") continue;
       if (

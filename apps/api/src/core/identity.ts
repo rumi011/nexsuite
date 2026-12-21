@@ -1,4 +1,5 @@
-import { randomBytes } from "node:crypto";
+import { protectTravellerIdentifiers } from "./traveller-intake";
+import { randomBytes, randomUUID } from "node:crypto";
 import { runTenantTransaction } from "./tenant-transaction";
 import {
   Body,
@@ -631,7 +632,7 @@ export class IdentityService {
   async operationsQuery(
     token: string,
     operation: string,
-    body: object,
+    body: Record<string, unknown>,
     crm = false,
   ) {
     if (!this.operationsPool)
@@ -639,17 +640,74 @@ export class IdentityService {
         "Company operations are unavailable.",
       );
     try {
+      let payload = body;
+      if (
+        crm &&
+        body.area === "travellers" &&
+        (operation === "CREATE" || operation === "EDIT")
+      ) {
+        const { identityType, identityNumber, passportNumber, ...other } = body;
+        const entries: { kind: string; value: string }[] = [];
+        if (typeof identityNumber === "string") {
+          if (identityType !== "NID" && identityType !== "BIRTH")
+            throw new BadRequestException("Choose the identity type.");
+          entries.push({ kind: identityType, value: identityNumber });
+        }
+        if (typeof passportNumber === "string")
+          entries.push({ kind: "PASSPORT", value: passportNumber });
+        payload = other;
+        if (entries.length) {
+          const { rows } = await this.operationsPool.query<{
+            tenant: string | null;
+          }>("SELECT authority.traveller_intake_scope($1,$2) AS tenant", [
+            token,
+            operation,
+          ]);
+          const tenant = rows[0]?.tenant;
+          if (!tenant) throw new ForbiddenException();
+          const person = operation === "CREATE" ? randomUUID() : body.id;
+          if (typeof person !== "string")
+            throw new BadRequestException("Choose a Traveller to edit.");
+          payload = {
+            ...other,
+            documentTenant: tenant,
+            proposedPerson: person,
+            identifiers: protectTravellerIdentifiers(tenant, person, entries),
+          };
+        }
+      }
       return (
         await this.operationsPool.query(
           crm
             ? "SELECT authority.crm_command($1,$2,$3) AS value"
             : "SELECT authority.operations_command($1,$2,$3) AS value",
-          [token, operation, body],
+          [token, operation, payload],
         )
       ).rows[0];
     } catch (error) {
+      if (
+        error instanceof BadRequestException ||
+        error instanceof ForbiddenException ||
+        error instanceof ServiceUnavailableException
+      )
+        throw error;
       const state =
         error instanceof Error && "code" in error ? error.code : null;
+      if (
+        crm &&
+        state === "23514" &&
+        error instanceof Error &&
+        "constraint" in error
+      ) {
+        if (error.constraint === "crm_preserve_linked")
+          throw new ConflictException(
+            "This record is linked or no longer available. It was not deleted.",
+          );
+        if (error.constraint === "crm_conversion_requires_traveller")
+          throw new BadRequestException(
+            "Link a Traveller before converting this Lead.",
+          );
+      }
       if (state === "42501")
         throw new ForbiddenException(
           "This action requires a licensed Company Admin.",

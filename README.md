@@ -132,3 +132,7 @@ Sign in as the provisioned Company Admin at http://127.0.0.1:3120/login and open
 Use operations-uat@nexsuite.local at http://127.0.0.1:3120/login with its existing private password. This Company Admin tests both operational and CRM features on one company. The active published trial controls access; the full navigation preview does not grant business operations.
 
 An authorized Super Admin can expand a live zero-priced trial with POST /api/v1/auth/licenses/trial-entitlements after publishing a plan with additional grants and unchanged pricing, quotas and term settings. Send company, id (request UUID), plan, version (current access version) and reason. The amendment retains the original expiry and grace dates and records a new effective entitlement snapshot. Paid terms cannot use this workflow.
+
+### Traveller intake security
+
+The local UAT launcher supplies independent Traveller encryption and lookup keys. Other environments must set NEX_TRAVELLER_DOCUMENT_KEY and NEX_TRAVELLER_LOOKUP_KEY to distinct managed 32-byte keys (64 hexadecimal characters); requests containing identity numbers fail closed without them. Intake captures unverified values only. Lists and forms never reveal stored NID, birth registration or passport numbers; verified documents and their delivery remain separate workflows.

@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { companyPageHref, visibleCompanyMenu } from "./company-menu";
+import { CompanySidebar } from "./company-sidebar";
 import { ConfirmDialog, Feedback, WorkspaceLink } from "./admin-ui";
 
 export type SessionContext = {
@@ -144,9 +145,7 @@ export function WorkspaceShell({
   ];
   const menu = visibleCompanyMenu(context);
   const company = context.realm === "company";
-  const groups = company
-    ? ["Workspace"]
-    : [...new Set(links.map((link) => link.group))];
+  const groups = [...new Set(links.map((link) => link.group))];
   const matches = [
     ...links,
     ...menu.flatMap((group) =>
@@ -204,68 +203,37 @@ export function WorkspaceShell({
           />
         </Link>
         <nav aria-label="Workspace navigation">
-          {groups.map((group) => (
-            <div key={group} className="ns-nav-group">
-              {!company && <p>{group}</p>}
-              {links
-                .filter((item) => item.group === group)
-                .map((item) => (
-                  <div
-                    key={item.href}
-                    className={item.href === pathname ? "ns-current" : ""}
-                  >
-                    <WorkspaceLink
-                      item={item}
-                      current={item.href === pathname}
-                      onClick={() => setDrawer(false)}
-                    />
-                  </div>
-                ))}
-            </div>
-          ))}
-          {menu.map(({ label, pages }) => {
-            const active = pages.some(
-              (item) => companyPageHref(item) === pathname,
-            );
-            return (
-              <details
-                key={label}
-                className={"ns-erp-group" + (active ? " ns-erp-active" : "")}
-                open={active || undefined}
-              >
-                <summary title={label} aria-label={label}>
-                  <span className="ns-erp-initial" aria-hidden>
-                    {label[0]}
-                  </span>
-                  <span className="ns-nav-label">{label}</span>
-                  <span className="ns-erp-chevron" aria-hidden>
-                    ?
-                  </span>
-                </summary>
-                <ul>
-                  {pages.map((item) => {
-                    const href = companyPageHref(item);
-                    return (
-                      <li
-                        key={item.slug}
-                        className={href === pathname ? "ns-current" : undefined}
+          {company ? (
+            <CompanySidebar
+              key={pathname}
+              groups={menu}
+              pathname={pathname}
+              onNavigate={() => setDrawer(false)}
+              onSectionOpen={() => setCollapsed(false)}
+            />
+          ) : (
+            <>
+              {groups.map((group) => (
+                <div key={group} className="ns-nav-group">
+                  <p>{group}</p>
+                  {links
+                    .filter((item) => item.group === group)
+                    .map((item) => (
+                      <div
+                        key={item.href}
+                        className={item.href === pathname ? "ns-current" : ""}
                       >
                         <WorkspaceLink
-                          item={{
-                            label: item.label,
-                            href,
-                            icon: item.label.slice(0, 1),
-                          }}
-                          current={href === pathname}
+                          item={item}
+                          current={item.href === pathname}
                           onClick={() => setDrawer(false)}
                         />
-                      </li>
-                    );
-                  })}
-                </ul>
-              </details>
-            );
-          })}
+                      </div>
+                    ))}
+                </div>
+              ))}
+            </>
+          )}
         </nav>
         <div className="ns-sidebar-bottom">
           <span aria-hidden className="ns-dot" />

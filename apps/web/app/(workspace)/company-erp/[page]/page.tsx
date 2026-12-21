@@ -7,10 +7,17 @@ import { OperationsView } from "../../operations/view";
 
 export default async function CompanyErpPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ page: string }>;
+  searchParams: Promise<{ lead?: string | string[] }>;
 }) {
   const { page } = await params;
+  const { lead } = await searchParams;
+  const leadId =
+    typeof lead === "string" && /^[a-f0-9-]{36}$/i.test(lead)
+      ? lead
+      : undefined;
   const context = await requireSession();
   const menu = visibleCompanyMenu(context);
   const group = menu.find(({ pages }) =>
@@ -22,10 +29,12 @@ export default async function CompanyErpPage({
   if (item.crm && context.crmAreas?.includes(item.crm))
     return (
       <CrmView
-        key={item.slug}
+        key={item.slug + (leadId ?? "")}
         area={item.crm}
-        canOpenTravellers={context.crmAreas.includes("travellers")}
-        legacyCustomers={context.operationAreas?.includes("customers") ?? false}
+        canReadLeads={context.crmAreas.includes("leads")}
+        {...(item.crm === "travellers" && leadId
+          ? { initialLead: leadId }
+          : {})}
       />
     );
   if (item.operation)

@@ -1,5 +1,10 @@
 ﻿"use client";
 import { useEffect, useState, type FormEvent } from "react";
+import {
+  ListPagination,
+  ListSearch,
+  ShortReference,
+} from "../../components/list-tools";
 import type { OperationArea } from "../../components/company-menu";
 import {
   Button,
@@ -39,6 +44,7 @@ type Listing = {
   owners: Row[];
   seasons: number[];
   writable: boolean;
+  hasNext: boolean;
 };
 const endpoint = "/api/v1/auth/operations";
 async function listing(
@@ -82,7 +88,7 @@ export function OperationsView({
   const [customerSearch, setCustomerSearch] = useState("");
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
-  const [data, setData] = useState<Listing | null>(null);
+  const [data, setData] = useState<(Listing & { page: number }) | null>(null);
   const [branches, setBranches] = useState<Row[]>([]);
   const [customers, setCustomers] = useState<Row[]>([]);
   const [error, setError] = useState("");
@@ -118,7 +124,7 @@ export function OperationsView({
     if (!allowed?.includes(area)) return;
     const abort = new AbortController();
     listing(area, search, page, abort.signal)
-      .then(setData)
+      .then((result) => setData({ ...result, page }))
       .catch((failure: Error) => {
         if (!abort.signal.aborted) setError(failure.message);
       });
@@ -220,27 +226,25 @@ export function OperationsView({
           )}
           <section className="ns-card">
             <h2>{labels[area]}</h2>
-            <Field
-              label={
-                cases
-                  ? "Search case reference or name"
-                  : "Search name or reference"
-              }
-            >
-              <input
-                maxLength={80}
+            <div className="ns-list-toolbar">
+              <ListSearch
+                label={
+                  cases
+                    ? "Search case reference or name"
+                    : "Search name or reference"
+                }
                 value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
+                onChange={(value) => {
+                  setSearch(value);
                   setPage(0);
                 }}
               />
-            </Field>
+            </div>
             {!data && !error && <Feedback>Loading records…</Feedback>}
             {data && data.items.length === 0 && <p>No matching records.</p>}
             {data && data.items.length > 0 && (
               <div className="ns-table-wrap">
-                <table className="ns-table">
+                <table className="ns-table ns-list-table">
                   <thead>
                     <tr>
                       <th scope="col">{cases ? "Case" : "Name"}</th>
@@ -258,7 +262,7 @@ export function OperationsView({
                           {cases && (
                             <>
                               <br />
-                              {row.id}
+                              <ShortReference>{row.id}</ShortReference>
                             </>
                           )}
                         </td>
@@ -293,7 +297,7 @@ export function OperationsView({
                               {row.requested_on} · {row.branch} · {row.owner}
                             </>
                           ) : (
-                            row.id
+                            <ShortReference>{row.id}</ShortReference>
                           )}
                         </td>
                       </tr>
@@ -302,11 +306,13 @@ export function OperationsView({
                 </table>
               </div>
             )}
-            {page > 0 && (
-              <Button onClick={() => setPage(page - 1)}>Previous</Button>
-            )}
-            {data?.items.length === 25 && (
-              <Button onClick={() => setPage(page + 1)}>Next</Button>
+            {data && (
+              <ListPagination
+                page={data.page}
+                hasNext={data.hasNext && data.page < 999}
+                count={data.items.length}
+                onChange={setPage}
+              />
             )}
           </section>
           {data?.writable && (

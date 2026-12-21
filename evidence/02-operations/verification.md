@@ -18,3 +18,5 @@ Gates: format, lint, typecheck, unit, build, 00B/00C/00D, 01A/01B, dependency au
 - SRS 3.7: tenant-owned Leads with contact validation, active owner assignment, search, explicit status progression and lost/reopen reason. Lead capture does not implement the gated case-conversion or follow-up workflows.
 - SRS 3.8: shared Person reuse, optional DOB/nationality, direct Traveller creation and qualified-lead links. Document collection, booking confirmation, invoices and billed-party selection are not triggered.
 - Verification: restricted PostgreSQL/API cases cover qualification, multiple people per lead, matching Person reuse, cross-company denial and no finance or case side effects. Edge UAT created and qualified a Lead and created linked and direct Travellers on a published trial plan.
+
+Traveller intake follow-up: the main Company Admin completed Lead-prefilled conversion, direct creation and Lead search/import in Edge. Migration 022 stores unverified identifiers with AES-GCM and tenant-scoped lookup indexes; the regular API returns only presence and date metadata. Passport verification and ownership of bookings or invoices are unchanged.

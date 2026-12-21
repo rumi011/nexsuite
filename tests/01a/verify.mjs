@@ -190,6 +190,8 @@ try {
           "018_draft_operations",
           "019_leads_travellers",
           "020_trial_entitlement_expansion",
+          "021_crm_list_management",
+          "022_traveller_intake",
         ]) {
           await migrator.query(
             await readFile(
