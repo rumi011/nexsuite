@@ -208,6 +208,17 @@ export async function verifyBilling({
     branchList.ok ? undefined : await branchList.text(),
   );
   const activeOwner = (await branchList.json()).owners[0].id;
+  const menuContext = await request("context", { cookie: memberCookie });
+  assert.equal(menuContext.status, 200);
+  const menu = await menuContext.json();
+  assert.deepEqual([...menu.operationAreas].sort(), [
+    "branches",
+    "customers",
+    "hajj",
+    "travel",
+    "umrah",
+  ]);
+  assert.equal(menu.erpMenuPreview, undefined);
   const branchSetup = (code) =>
     ops("branches", "BRANCH", {
       name: code,

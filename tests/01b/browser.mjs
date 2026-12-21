@@ -321,7 +321,7 @@ export async function verifyBrowser(
     );
     assert.ok(
       await evaluate(
-        `document.querySelector('summary').textContent.toLowerCase().includes(${JSON.stringify(role === "PLAN_CHECKER" ? "super admin" : role.replaceAll("_", " ").toLowerCase())})`,
+        `document.querySelector('.ns-profile summary').textContent.toLowerCase().includes(${JSON.stringify(role === "PLAN_CHECKER" ? "super admin" : role.replaceAll("_", " ").toLowerCase())})`,
       ),
       "Expected authenticated role",
     );
@@ -603,7 +603,7 @@ export async function verifyBrowser(
       mobile: false,
     });
     await evaluate(
-      "document.querySelector('summary').click(); Array.from(document.querySelectorAll('details button')).find(button=>button.textContent==='Sign out').click(); Array.from(document.querySelectorAll('dialog button')).find(button=>button.textContent==='Sign out').click()",
+      "document.querySelector('.ns-profile summary').click(); Array.from(document.querySelectorAll('.ns-profile button')).find(button=>button.textContent==='Sign out').click(); Array.from(document.querySelectorAll('dialog button')).find(button=>button.textContent==='Sign out').click()",
     );
     await waitFor(() =>
       evaluate(

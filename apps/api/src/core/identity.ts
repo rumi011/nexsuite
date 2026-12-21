@@ -267,7 +267,14 @@ export class IdentityService {
         ...context,
         license,
         ...(decision?.denial === null ? { licenseSummary: true } : {}),
-        ...(operations?.value?.length ? { operations: true } : {}),
+        ...(operations?.value?.length
+          ? { operations: true, operationAreas: operations.value }
+          : {}),
+        ...(session.role === "ADMIN" &&
+        process.env.NEX_COMPANY_MENU_PREVIEW &&
+        session.slug === process.env.NEX_COMPANY_MENU_PREVIEW
+          ? { erpMenuPreview: true }
+          : {}),
       };
     } catch (error) {
       if (error instanceof UnauthorizedException) throw error;

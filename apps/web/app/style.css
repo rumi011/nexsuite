@@ -800,3 +800,77 @@ dd {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The shell owns the viewport; route content and the navigation scroll independently. */
+.ns-shell,
+.ns-main {
+  height: 100dvh;
+  overflow: hidden;
+}
+.ns-main {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.ns-workspace {
+  min-height: 0;
+  overflow: auto;
+}
+.ns-erp-group {
+  margin-block: 4px;
+}
+.ns-erp-group summary,
+.ns-erp-group a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 7px;
+  color: var(--ns-text);
+  min-height: 38px;
+  padding: 7px 9px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.ns-erp-group summary {
+  cursor: pointer;
+  list-style: none;
+  font-weight: 650;
+  justify-content: space-between;
+}
+.ns-erp-group summary::-webkit-details-marker {
+  display: none;
+}
+.ns-erp-group summary:hover,
+.ns-erp-active > summary,
+.ns-erp-group a:hover {
+  background: var(--ns-tint);
+  color: var(--ns-primary-hover);
+}
+.ns-erp-group ul {
+  list-style: none;
+  margin: 3px 0 6px;
+  padding-inline-start: 8px;
+}
+.ns-erp-group a {
+  font-size: 13px;
+}
+.ns-erp-group .ns-icon,
+.ns-erp-initial {
+  display: none;
+}
+.ns-erp-group[open] .ns-erp-chevron {
+  transform: rotate(180deg);
+}
+@media (min-width: 761px) {
+  .ns-collapsed .ns-erp-initial,
+  .ns-collapsed .ns-erp-group .ns-icon {
+    display: inline;
+  }
+  .ns-collapsed .ns-erp-group ul {
+    padding-inline-start: 0;
+  }
+}
+
+.ns-search .ns-popover {
+  max-height: min(65dvh, 28rem);
+  overflow: auto;
+}

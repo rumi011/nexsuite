@@ -102,6 +102,7 @@ for (let attempt = 0; ; attempt++) {
 }
 const db = await pool.connect();
 let newPassword;
+let operationsPreviewCompany;
 try {
   await db.query("SELECT pg_advisory_lock(90231)");
   await db.query(
@@ -200,6 +201,11 @@ try {
       console.log("Local password (save privately; shown only now):", password);
     }
   }
+  const previews = await db.query(
+    "SELECT c.slug FROM authority.company c JOIN identity.membership m ON m.tenant_id=c.id JOIN identity.company_user u ON u.id=m.user_id WHERE u.email=$1 AND u.status='ACTIVE' AND m.status='ACTIVE' AND m.role='ADMIN' AND c.slug LIKE 'ops-uat-%'",
+    ["operations-uat@nexsuite.local"],
+  );
+  if (previews.rowCount === 1) operationsPreviewCompany = previews.rows[0].slug;
 } finally {
   db.release(true);
   await pool.end();
@@ -264,6 +270,7 @@ async function startup() {
         NEX_WEB_ORIGIN: origin,
         NEX_IDENTITY_DATABASE_URL: roleUrl("identity_service"),
         NEX_TENANT_DATABASE_URL: roleUrl("tenant_runtime"),
+        NEX_COMPANY_MENU_PREVIEW: operationsPreviewCompany ?? "",
         NEX_PLATFORM_DATABASE_URL: roleUrl("platform_service"),
         NEX_BILLING_DATABASE_URL: roleUrl("billing_service"),
         NEX_MFA_KEY: roleSecret("local-mfa-storage"),

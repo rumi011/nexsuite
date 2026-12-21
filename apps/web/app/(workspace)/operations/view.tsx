@@ -1,5 +1,6 @@
 ﻿"use client";
 import { useEffect, useState, type FormEvent } from "react";
+import type { OperationArea } from "../../components/company-menu";
 import {
   Button,
   Feedback,
@@ -15,7 +16,7 @@ const labels = {
   umrah: "Umrah",
   travel: "Travel",
 };
-type Area = keyof typeof labels;
+type Area = OperationArea;
 type Row = {
   id: string;
   name?: string;
@@ -70,9 +71,13 @@ function DateField({
   );
 }
 
-export function OperationsView() {
+export function OperationsView({
+  initialArea,
+  title,
+  parent,
+}: { initialArea?: Area; title?: string; parent?: string } = {}) {
   const [allowed, setAllowed] = useState<Area[] | null>(null);
-  const [area, setArea] = useState<Area>("customers");
+  const [area, setArea] = useState<Area>(initialArea ?? "customers");
   const [search, setSearch] = useState("");
   const [customerSearch, setCustomerSearch] = useState("");
   const [page, setPage] = useState(0);
@@ -97,7 +102,10 @@ export function OperationsView() {
         const areas: Area[] = await r.json();
         setAllowed(areas);
         setArea(
-          areas.includes("customers") ? "customers" : (areas[0] ?? "customers"),
+          initialArea ??
+            (areas.includes("customers")
+              ? "customers"
+              : (areas[0] ?? "customers")),
         );
       })
       .catch(() => {
@@ -105,7 +113,7 @@ export function OperationsView() {
           setError("Access to company operations could not be verified.");
       });
     return () => abort.abort();
-  }, []);
+  }, [initialArea]);
   useEffect(() => {
     if (!allowed?.includes(area)) return;
     const abort = new AbortController();
@@ -172,8 +180,8 @@ export function OperationsView() {
   return (
     <div className="ns-feature-page">
       <PageHeading
-        parent="Company"
-        title="Service operations"
+        parent={parent ?? "Company"}
+        title={title ?? "Service operations"}
         description="Register customers and manage Hajj, Umrah, and Travel cases before booking confirmation."
       />
       <p>
@@ -182,31 +190,34 @@ export function OperationsView() {
       {error && <Feedback error>{error}</Feedback>}
       {notice && <Feedback>{notice}</Feedback>}
       {!allowed && !error && <Feedback>Checking access…</Feedback>}
-      {allowed?.length === 0 && (
+      {(allowed?.length === 0 ||
+        (initialArea && allowed && !allowed.includes(initialArea))) && (
         <p>No service operations are licensed for your company.</p>
       )}
-      {allowed && allowed.length > 0 && (
+      {allowed?.includes(area) && (
         <>
-          <Field label="Workspace">
-            <select
-              value={area}
-              onChange={(event) => {
-                setArea(event.target.value as Area);
-                setPage(0);
-                setSearch("");
-                setData(null);
-                setCustomer("");
-                setError("");
-                setNotice("");
-              }}
-            >
-              {allowed.map((item) => (
-                <option key={item} value={item}>
-                  {labels[item]}
-                </option>
-              ))}
-            </select>
-          </Field>
+          {!initialArea && (
+            <Field label="Workspace">
+              <select
+                value={area}
+                onChange={(event) => {
+                  setArea(event.target.value as Area);
+                  setPage(0);
+                  setSearch("");
+                  setData(null);
+                  setCustomer("");
+                  setError("");
+                  setNotice("");
+                }}
+              >
+                {allowed.map((item) => (
+                  <option key={item} value={item}>
+                    {labels[item]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
           <section className="ns-card">
             <h2>{labels[area]}</h2>
             <Field

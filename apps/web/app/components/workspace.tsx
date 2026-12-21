@@ -3,6 +3,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { companyPageHref, visibleCompanyMenu } from "./company-menu";
 import { ConfirmDialog, Feedback, WorkspaceLink } from "./admin-ui";
 
 export type SessionContext = {
@@ -17,6 +18,8 @@ export type SessionContext = {
   };
   licenseSummary?: boolean;
   operations?: boolean;
+  operationAreas?: string[];
+  erpMenuPreview?: boolean;
 };
 export function WorkspaceShell({
   context,
@@ -71,6 +74,9 @@ export function WorkspaceShell({
       if (timeout !== undefined) window.clearTimeout(timeout);
     };
   }, [context.realm, endsAt, nextStart, graceEndsAt, router]);
+  useEffect(() => {
+    document.getElementById("overview")?.scrollTo({ top: 0 });
+  }, [pathname]);
   const role =
     context.role === "SUPER_ADMIN"
       ? "Super Admin"
@@ -82,7 +88,12 @@ export function WorkspaceShell({
           ? "Company User"
           : "Platform User";
   const links = [
-    { group: "Workspace", label: "Overview", href: "/dashboard", icon: "▦" },
+    {
+      group: "Workspace",
+      label: context.realm === "company" ? "Dashboard" : "Overview",
+      href: "/dashboard",
+      icon: "▦",
+    },
     ...(context.realm === "platform" && context.role === "SUPER_ADMIN"
       ? [
           {
@@ -123,29 +134,6 @@ export function WorkspaceShell({
           },
         ]
       : []),
-    ...(context.realm === "company" && context.role === "ADMIN"
-      ? [{ group: "Company", label: "Company users", href: "/team", icon: "◉" }]
-      : []),
-    ...(context.operations
-      ? [
-          {
-            group: "Company",
-            label: "Service operations",
-            href: "/operations",
-            icon: "?",
-          },
-        ]
-      : []),
-    ...(context.licenseSummary
-      ? [
-          {
-            group: "Company",
-            label: "License details",
-            href: "/license-details",
-            icon: "◇",
-          },
-        ]
-      : []),
     {
       group: "Account",
       label: "Account security",
@@ -153,8 +141,24 @@ export function WorkspaceShell({
       icon: "◇",
     },
   ];
-  const groups = [...new Set(links.map((link) => link.group))];
-  const matches = links.filter((link) =>
+  const menu = visibleCompanyMenu(context);
+  const company = context.realm === "company";
+  const groups = company
+    ? ["Workspace"]
+    : [...new Set(links.map((link) => link.group))];
+  const matches = [
+    ...links,
+    ...menu.flatMap((group) =>
+      group.pages.map((item) => ({
+        label: item.label,
+        href: companyPageHref(item),
+        icon: item.label.slice(0, 1),
+      })),
+    ),
+    ...(context.licenseSummary
+      ? [{ label: "License details", href: "/license-details", icon: "L" }]
+      : []),
+  ].filter((link) =>
     link.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
@@ -201,7 +205,7 @@ export function WorkspaceShell({
         <nav aria-label="Workspace navigation">
           {groups.map((group) => (
             <div key={group} className="ns-nav-group">
-              <p>{group}</p>
+              {!company && <p>{group}</p>}
               {links
                 .filter((item) => item.group === group)
                 .map((item) => (
@@ -218,6 +222,49 @@ export function WorkspaceShell({
                 ))}
             </div>
           ))}
+          {menu.map(({ label, pages }) => {
+            const active = pages.some(
+              (item) => companyPageHref(item) === pathname,
+            );
+            return (
+              <details
+                key={label}
+                className={"ns-erp-group" + (active ? " ns-erp-active" : "")}
+                open={active || undefined}
+              >
+                <summary title={label} aria-label={label}>
+                  <span className="ns-erp-initial" aria-hidden>
+                    {label[0]}
+                  </span>
+                  <span className="ns-nav-label">{label}</span>
+                  <span className="ns-erp-chevron" aria-hidden>
+                    ?
+                  </span>
+                </summary>
+                <ul>
+                  {pages.map((item) => {
+                    const href = companyPageHref(item);
+                    return (
+                      <li
+                        key={item.slug}
+                        className={href === pathname ? "ns-current" : undefined}
+                      >
+                        <WorkspaceLink
+                          item={{
+                            label: item.label,
+                            href,
+                            icon: item.label.slice(0, 1),
+                          }}
+                          current={href === pathname}
+                          onClick={() => setDrawer(false)}
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>
+            );
+          })}
         </nav>
         <div className="ns-sidebar-bottom">
           <span aria-hidden className="ns-dot" />
@@ -294,6 +341,9 @@ export function WorkspaceShell({
               </summary>
               <div className="ns-popover">
                 <Link href="/security">Account security</Link>
+                {context.licenseSummary && (
+                  <Link href="/license-details">License details</Link>
+                )}
                 {busy ? (
                   <Feedback>Signing out…</Feedback>
                 ) : (
