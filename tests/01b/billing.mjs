@@ -35,6 +35,8 @@ export async function verifyBilling({
       ...plan.grants,
       "operations.branches": ["View", "Create"],
       "operations.customers": ["View", "Create"],
+      "operations.leads": ["View", "Create", "Edit Draft"],
+      "operations.travellers": ["View", "Create", "Edit Draft"],
       "hajj.cases": ["View", "Create"],
       "umrah.cases": ["View", "Create"],
       "tour-operations.cases": ["View", "Create"],
@@ -247,6 +249,73 @@ export async function verifyBilling({
     ).status,
     403,
   );
+  const leadInput = {
+    name: "Travel lead fixture",
+    email: "lead@example.invalid",
+    service: "Hajj",
+    requirement: "Pilgrimage enquiry",
+    source: "Referral",
+    travellers: "2",
+  };
+  assert.equal(
+    (await ops("leads", "CREATE", { ...leadInput, email: "" })).status,
+    400,
+  );
+  const lead = await opsId(await ops("leads", "CREATE", leadInput));
+  assert.equal(
+    (await ops("travellers", "CREATE", { lead, contactTravels: "true" }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await ops("leads", "STATUS", { id: lead, status: "Lost" })).status,
+    400,
+  );
+  for (const status of ["Contacted", "Qualified"])
+    await opsId(await ops("leads", "STATUS", { id: lead, status }));
+  const leadSearch = await listOps("leads", "lead@example.invalid");
+  const leadRow = (await leadSearch.json()).items[0];
+  assert.equal(leadRow.id, lead);
+  assert.equal(leadRow.owner_id, activeOwner);
+  assert.equal(leadRow.status, "Qualified");
+  const contactTraveller = await opsId(
+    await ops("travellers", "CREATE", { lead, contactTravels: "true" }),
+  );
+  const otherTraveller = await opsId(
+    await ops("travellers", "CREATE", {
+      lead,
+      name: "Separate traveller",
+      mobile: "+8801123456789",
+    }),
+  );
+  assert.notEqual(contactTraveller, otherTraveller);
+  const direct = {
+    name: "Independent traveller",
+    email: "traveller@example.invalid",
+  };
+  const directId = await opsId(await ops("travellers", "CREATE", direct));
+  const match = await ops("travellers", "CREATE", direct);
+  assert.equal((await match.json()).matches[0].id, directId);
+  await opsId(
+    await ops("travellers", "EDIT", {
+      id: directId,
+      ...direct,
+      name: "Edited traveller",
+    }),
+  );
+  const travellers = (
+    await (await listOps("travellers", "Separate traveller")).json()
+  ).items;
+  assert.equal(travellers[0].leads[0].id, lead);
+  const noConversion = await pool.query(
+    "SELECT (SELECT count(*)::int FROM public.service_case WHERE tenant_id=$1) AS cases, (SELECT count(*)::int FROM authority.subscription_invoice WHERE company_id=$1) AS invoices",
+    [company],
+  );
+  assert.deepEqual(noConversion.rows, [{ cases: 0, invoices: 1 }]);
+  assert.equal(
+    (await ops("leads", "CREATE", leadInput, platformCookie)).status,
+    403,
+  );
   const personName = "Shared operations fixture";
   const customer = await opsId(
     await ops("customers", "CUSTOMER", {
@@ -338,6 +407,32 @@ export async function verifyBilling({
     (await ops("travel", "CASE", { ...caseFields, owner: foreignOwner }))
       .status,
     400,
+  );
+  const foreignLead = (
+    await pool.query(
+      "INSERT INTO public.sales_lead(tenant_id,name,email,service,requirement,source,owner_id) VALUES($1,'Foreign CRM record','foreign-lead@example.invalid','Hajj','Fixture','Web',$2) RETURNING id",
+      [otherTenant, foreignOwner],
+    )
+  ).rows[0].id;
+  assert.deepEqual(
+    (await (await listOps("leads", "Foreign CRM record")).json()).items,
+    [],
+  );
+  assert.equal(
+    (await ops("leads", "EDIT", { id: foreignLead, ...leadInput })).status,
+    403,
+  );
+  assert.equal(
+    (
+      await ops("travellers", "CREATE", {
+        lead: foreignLead,
+        contactTravels: "true",
+      })
+    ).status,
+    403,
+  );
+  console.log(
+    "PASS Lead qualification and search, Traveller linkage and reuse, cross-company denial and no financial side effects",
   );
   await pool.query(
     "INSERT INTO authority.member_action_grant(membership_id,feature,action,allowed) SELECT id,'tour-operations.cases','View',false FROM identity.membership WHERE tenant_id=$1 AND user_id=$2",

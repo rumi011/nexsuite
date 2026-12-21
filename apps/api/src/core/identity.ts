@@ -257,16 +257,20 @@ export class IdentityService {
       );
       const license = result.rows[0]?.license;
       if (!license) throw new UnauthorizedException();
-      const [decision, operations] = await Promise.all([
+      const [decision, operations, crm] = await Promise.all([
         this.licenseSummaryDecision(access),
         session.role === "ADMIN" && this.operationsPool
           ? this.operationsQuery(access, "CAPABILITIES", {})
+          : undefined,
+        session.role === "ADMIN" && this.operationsPool
+          ? this.operationsQuery(access, "CAPABILITIES", {}, true)
           : undefined,
       ]);
       return {
         ...context,
         license,
         ...(decision?.denial === null ? { licenseSummary: true } : {}),
+        ...(crm?.value?.length ? { crmAreas: crm.value } : {}),
         ...(operations?.value?.length
           ? { operations: true, operationAreas: operations.value }
           : {}),
@@ -624,7 +628,12 @@ export class IdentityService {
     }
   }
 
-  async operationsQuery(token: string, operation: string, body: object) {
+  async operationsQuery(
+    token: string,
+    operation: string,
+    body: object,
+    crm = false,
+  ) {
     if (!this.operationsPool)
       throw new ServiceUnavailableException(
         "Company operations are unavailable.",
@@ -632,7 +641,9 @@ export class IdentityService {
     try {
       return (
         await this.operationsPool.query(
-          "SELECT authority.operations_command($1,$2,$3) AS value",
+          crm
+            ? "SELECT authority.crm_command($1,$2,$3) AS value"
+            : "SELECT authority.operations_command($1,$2,$3) AS value",
           [token, operation, body],
         )
       ).rows[0];

@@ -12,3 +12,9 @@
 Migration 018 uses tenant-keyed records, live license checks and tenant advisory locks. The fixture covers platform denial, explicit deny, suspension and cross-company branch/owner denial. D07 blocks receipts, advances, tax/FX, invoice posting, ledger and financially dependent confirmation.
 
 Gates: format, lint, typecheck, unit, build, 00B/00C/00D, 01A/01B, dependency audit, and fresh-process smoke (4/4) passed. The 01B API used a restricted tenant_runtime connection for operations. Use NEX_TENANT_DATABASE_URL for that pool; the local UAT launcher sets it automatically.
+
+## Leads and Travellers
+
+- SRS 3.7: tenant-owned Leads with contact validation, active owner assignment, search, explicit status progression and lost/reopen reason. Lead capture does not implement the gated case-conversion or follow-up workflows.
+- SRS 3.8: shared Person reuse, optional DOB/nationality, direct Traveller creation and qualified-lead links. Document collection, booking confirmation, invoices and billed-party selection are not triggered.
+- Verification: restricted PostgreSQL/API cases cover qualification, multiple people per lead, matching Person reuse, cross-company denial and no finance or case side effects. Edge UAT created and qualified a Lead and created linked and direct Travellers on a published trial plan.

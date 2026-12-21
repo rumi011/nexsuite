@@ -6,6 +6,7 @@ type CompanyPage = {
   label: string;
   operation?: OperationArea;
   team?: true;
+  crm?: "leads" | "travellers";
 };
 
 const page = (
@@ -18,8 +19,13 @@ export const companyMenu = [
   {
     label: "Customers & Sales",
     pages: [
-      page("leads", "Leads"),
-      page("customers", "Customers & Travellers", "customers"),
+      { slug: "leads", label: "Leads", crm: "leads" } satisfies CompanyPage,
+      {
+        slug: "customers",
+        label: "Travellers",
+        crm: "travellers",
+        operation: "customers",
+      } satisfies CompanyPage,
       page("quotations", "Quotations & Proposals"),
     ],
   },
@@ -145,6 +151,7 @@ export type CompanyNavigationContext = {
   role: string | null;
   operationAreas?: string[];
   erpMenuPreview?: boolean;
+  crmAreas?: string[];
   license?: { state: string };
 };
 
@@ -174,7 +181,10 @@ export function visibleCompanyMenu(context: CompanyNavigationContext) {
     .map(({ label, pages }) => ({
       label,
       pages: pages.filter((item) =>
-        item.team ? team : item.operation ? areas.has(item.operation) : preview,
+        item.team
+          ? team
+          : Boolean(item.crm && context.crmAreas?.includes(item.crm)) ||
+            (item.operation ? areas.has(item.operation) : preview),
       ),
     }))
     .filter(({ pages }) => pages.length > 0);
