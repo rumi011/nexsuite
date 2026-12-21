@@ -2,6 +2,7 @@
 import { PageHeading } from "../../../components/admin-ui";
 import { visibleCompanyMenu } from "../../../components/company-menu";
 import { requireSession } from "../../dashboard/session";
+import { HajjPackagesView } from "../../operations/hajj-packages-view";
 import { CrmView } from "../../operations/crm-view";
 import { OperationsView } from "../../operations/view";
 
@@ -26,6 +27,7 @@ export default async function CompanyErpPage({
   const item = group?.pages.find(({ slug }) => slug === page);
   if (!group || !item) notFound();
   if (item.team) redirect("/team");
+  if (item.hajjPackages && context.hajjPackages) return <HajjPackagesView />;
   if (item.crm && context.crmAreas?.includes(item.crm))
     return (
       <CrmView

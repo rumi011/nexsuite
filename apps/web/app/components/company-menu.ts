@@ -6,6 +6,7 @@ type CompanyPage = {
   label: string;
   operation?: OperationArea;
   team?: true;
+  hajjPackages?: true;
   crm?: "leads" | "travellers";
 };
 
@@ -32,7 +33,11 @@ export const companyMenu = [
   {
     label: "Hajj Management",
     pages: [
-      page("hajj-packages", "Hajj Packages & Costing"),
+      {
+        slug: "hajj-packages",
+        label: "Hajj Packages & Costing",
+        hajjPackages: true,
+      } satisfies CompanyPage,
       page("hajj-pre-registration", "Pre-registration", "hajj"),
       page("pilgrim-registration", "Pilgrim Registration"),
       page("pilgrim-replacement", "Pilgrim Replacement"),
@@ -152,6 +157,7 @@ export type CompanyNavigationContext = {
   operationAreas?: string[];
   erpMenuPreview?: boolean;
   crmAreas?: string[];
+  hajjPackages?: boolean;
   license?: { state: string };
 };
 
@@ -183,7 +189,8 @@ export function visibleCompanyMenu(context: CompanyNavigationContext) {
       pages: pages.filter((item) =>
         item.team
           ? team
-          : Boolean(item.crm && context.crmAreas?.includes(item.crm)) ||
+          : Boolean(item.hajjPackages && context.hajjPackages) ||
+            Boolean(item.crm && context.crmAreas?.includes(item.crm)) ||
             (item.operation ? areas.has(item.operation) : preview),
       ),
     }))

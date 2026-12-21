@@ -1015,3 +1015,98 @@ dd {
   margin-inline-end: auto;
   color: var(--ns-muted);
 }
+
+.ns-package-filters,
+.ns-package-card-meta,
+.ns-package-card-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ns-package-filters {
+  align-items: end;
+  margin-block-end: 16px;
+}
+.ns-package-grid {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: clamp(10px, 2vw, 18px);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  background: var(--ns-tint);
+  border-radius: 14px;
+}
+.ns-package-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  border: 1px solid var(--ns-border);
+  border-radius: 12px;
+  background: var(--ns-surface);
+}
+.ns-package-cover {
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--ns-border);
+  border-radius: 9px;
+  background: var(--ns-canvas);
+  display: grid;
+  place-items: center;
+  color: var(--ns-primary-hover);
+  font-weight: 750;
+}
+.ns-package-card-content {
+  display: grid;
+  gap: 8px;
+  padding: 10px 3px 3px;
+  flex: 1;
+}
+.ns-package-card-content h2,
+.ns-package-card-content p,
+.ns-package-card-footer small,
+.ns-package-details dd {
+  margin: 0;
+}
+.ns-package-card-content p,
+.ns-package-card-meta,
+.ns-package-card-footer small {
+  color: var(--ns-muted);
+  font-size: 13px;
+}
+.ns-package-card-footer {
+  justify-content: space-between;
+  align-self: end;
+}
+.ns-package-card-footer small {
+  display: block;
+}
+.ns-package-card-footer strong {
+  color: var(--ns-primary-hover);
+}
+.ns-package-form fieldset {
+  border: 1px solid var(--ns-border);
+  margin-block: 14px;
+  padding: 12px;
+  min-width: 0;
+}
+.ns-package-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px;
+}
+.ns-package-details dt {
+  font-weight: 700;
+}
+
+@media (max-width: 1100px) {
+  .ns-package-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 580px) {
+  .ns-package-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

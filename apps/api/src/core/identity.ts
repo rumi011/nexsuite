@@ -258,7 +258,7 @@ export class IdentityService {
       );
       const license = result.rows[0]?.license;
       if (!license) throw new UnauthorizedException();
-      const [decision, operations, crm] = await Promise.all([
+      const [decision, operations, crm, hajjPackages] = await Promise.all([
         this.licenseSummaryDecision(access),
         session.role === "ADMIN" && this.operationsPool
           ? this.operationsQuery(access, "CAPABILITIES", {})
@@ -266,11 +266,15 @@ export class IdentityService {
         session.role === "ADMIN" && this.operationsPool
           ? this.operationsQuery(access, "CAPABILITIES", {}, true)
           : undefined,
+        session.role === "ADMIN" && this.operationsPool
+          ? this.operationsQuery(access, "CAPABILITIES", {}, "hajj-packages")
+          : undefined,
       ]);
       return {
         ...context,
         license,
         ...(decision?.denial === null ? { licenseSummary: true } : {}),
+        ...(hajjPackages?.value === true ? { hajjPackages: true } : {}),
         ...(crm?.value?.length ? { crmAreas: crm.value } : {}),
         ...(operations?.value?.length
           ? { operations: true, operationAreas: operations.value }
@@ -633,7 +637,7 @@ export class IdentityService {
     token: string,
     operation: string,
     body: Record<string, unknown>,
-    crm = false,
+    crm: boolean | "hajj-packages" = false,
   ) {
     if (!this.operationsPool)
       throw new ServiceUnavailableException(
@@ -642,7 +646,7 @@ export class IdentityService {
     try {
       let payload = body;
       if (
-        crm &&
+        crm === true &&
         body.area === "travellers" &&
         (operation === "CREATE" || operation === "EDIT")
       ) {
@@ -678,9 +682,11 @@ export class IdentityService {
       }
       return (
         await this.operationsPool.query(
-          crm
-            ? "SELECT authority.crm_command($1,$2,$3) AS value"
-            : "SELECT authority.operations_command($1,$2,$3) AS value",
+          crm === "hajj-packages"
+            ? "SELECT authority.hajj_packages_command($1,$2,$3) AS value"
+            : crm
+              ? "SELECT authority.crm_command($1,$2,$3) AS value"
+              : "SELECT authority.operations_command($1,$2,$3) AS value",
           [token, operation, payload],
         )
       ).rows[0];
@@ -711,6 +717,10 @@ export class IdentityService {
       if (state === "42501")
         throw new ForbiddenException(
           "This action requires a licensed Company Admin.",
+        );
+      if (state === "23505" && crm === "hajj-packages")
+        throw new ConflictException(
+          "The package changed, is full, or the case already has a live hold.",
         );
       if (state === "23505")
         throw new ConflictException(

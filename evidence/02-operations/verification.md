@@ -20,3 +20,9 @@ Gates: format, lint, typecheck, unit, build, 00B/00C/00D, 01A/01B, dependency au
 - Verification: restricted PostgreSQL/API cases cover qualification, multiple people per lead, matching Person reuse, cross-company denial and no finance or case side effects. Edge UAT created and qualified a Lead and created linked and direct Travellers on a published trial plan.
 
 Traveller intake follow-up: the main Company Admin completed Lead-prefilled conversion, direct creation and Lead search/import in Edge. Migration 022 stores unverified identifiers with AES-GCM and tenant-scoped lookup indexes; the regular API returns only presence and date metadata. Passport verification and ownership of bookings or invoices are unchanged.
+
+## Hajj Packages & Costing
+
+Migration 023 covers a package-management slice of SRS 3.31 and the provisional selection portion of 3.33.4. A scoped Company Admin can draft and activate a seasonal package, price each sharing option and optional upgrade, and estimate per-person buying cost and margin without posting to finance. Internal cost data requires its own live entitlement. A pre-registered case can optionally hold an Active package for 24 hours; one company lock prevents double reservation. New versions preserve original package and room-price hold snapshots. Bookings, quotations, invoices, bills and ledger actions are not implemented here.
+
+Edge UAT passed creation, cost and margin, year/status filtering, cards, detail, capacity hold and revision at desktop and mobile sizes on the main Company Admin. PostgreSQL tests cover cross-tenant denial, denied cost reads, concurrent capacity and unchanged snapshot prices. Cards use NexSuite's neutral fallback; uploaded thumbnails remain dependent on the approved private scanned upload pipeline.

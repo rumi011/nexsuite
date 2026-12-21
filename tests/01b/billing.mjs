@@ -128,6 +128,15 @@ export async function verifyBilling({
       "operations.leads": ["View", "Create", "Edit Draft", "Delete Draft"],
       "operations.travellers": ["View", "Create", "Edit Draft", "Delete Draft"],
       "hajj.cases": ["View", "Create"],
+      "hajj.packages": [
+        "View",
+        "Create",
+        "Edit Draft",
+        "Approve",
+        "Submit",
+        "Cancel",
+      ],
+      "hajj.package-costs": ["View"],
       "umrah.cases": ["View", "Create"],
       "tour-operations.cases": ["View", "Create"],
     },
@@ -658,6 +667,155 @@ export async function verifyBilling({
   );
   console.log(
     "PASS licensed branch quota race, shared Customer/Person, Hajj pre-registration, Umrah registration, draft Travel search and unauthorized record denial",
+  );
+  const packages = (operation, fields = {}, as = memberCookie) =>
+    post("hajj-packages", { operation, ...fields }, as);
+  const readPackages = (query) =>
+    request("hajj-packages?" + new URLSearchParams(query), {
+      cookie: memberCookie,
+    });
+  const packageDraft = {
+    year: "2027",
+    name: "Hajj costing fixture",
+    tier: "Standard",
+    shifting: true,
+    duration: "15",
+    travelFrom: "2027-05-01",
+    travelTo: "2027-06-01",
+    capacity: "1",
+    planned: "1",
+    itinerary: "Synthetic itinerary",
+    makkah: "Makkah fixture",
+    madinah: "Madinah fixture",
+    aziziyah: "Aziziyah fixture",
+    inclusions: "Accommodation",
+    exclusions: "Personal expenses",
+    terms: "Provisional estimates",
+    rooms: [
+      {
+        label: "Quad sharing",
+        price: "450.00",
+        upgradeLabel: "Meal option",
+        upgradePrice: "25.00",
+      },
+    ],
+    costs: [
+      { label: "Lodging", basis: "PERSON", quantity: "2", unitCost: "100.00" },
+      { label: "Guide", basis: "GROUP", quantity: "1", unitCost: "60.00" },
+    ],
+  };
+  assert.equal(
+    (await packages("CREATE", packageDraft, platformCookie)).status,
+    403,
+  );
+  assert.equal(
+    (await packages("CREATE", { ...packageDraft, planned: "" })).status,
+    400,
+  );
+  assert.equal(
+    (await packages("CREATE", { ...packageDraft, travelFrom: "2027-01-01" }))
+      .status,
+    400,
+  );
+  await pool.query(
+    "INSERT INTO public.hajj_season(tenant_id,year,starts_on,ends_on) VALUES($1,2027,'2027-04-01','2027-07-01')",
+    [otherTenant],
+  );
+  const foreignPackage = (
+    await pool.query(
+      "INSERT INTO public.hajj_package(tenant_id,season_year) VALUES($1,2027) RETURNING id",
+      [otherTenant],
+    )
+  ).rows[0].id;
+  assert.equal((await readPackages({ id: foreignPackage })).status, 403);
+  assert.equal(
+    (await packages("ACTIVATE", { id: foreignPackage })).status,
+    403,
+  );
+  const packageId = await opsId(await packages("CREATE", packageDraft));
+  const detail = async () => {
+    const response = await readPackages({ id: packageId });
+    assert.equal(
+      response.status,
+      200,
+      response.ok ? undefined : await response.text(),
+    );
+    return response.json();
+  };
+  const firstPackage = await detail();
+  assert.equal(firstPackage.costPerPerson, "260.00");
+  assert.equal(firstPackage.margins["1"], "190.00");
+  const pick = {
+    id: packageId,
+    version: "1",
+    caseId: hajjDraft,
+    room: "1",
+    upgrade: true,
+  };
+  assert.equal((await packages("HOLD", pick)).status, 409);
+  await opsId(await packages("ACTIVATE", { id: packageId }));
+  const secondCustomer = await opsId(
+    await ops("customers", "CUSTOMER", {
+      name: "Capacity test pilgrim",
+      kind: "Individual",
+      email: "capacity@example.invalid",
+    }),
+  );
+  const secondPerson = (
+    await (await listOps("customers", "Capacity test pilgrim")).json()
+  ).items[0].person_id;
+  const secondCase = await opsId(
+    await ops("hajj", "REGISTER", {
+      ...caseFields,
+      customer: secondCustomer,
+      person: secondPerson,
+      year: "2027",
+    }),
+  );
+  const holds = await Promise.all([
+    packages("HOLD", pick),
+    packages("HOLD", { ...pick, caseId: secondCase }),
+  ]);
+  assert.deepEqual(holds.map((response) => response.status).sort(), [201, 409]);
+  const filled = (
+    await (await readPackages({ year: "2027", status: "Fully booked" })).json()
+  ).items;
+  assert.equal(filled[0].available, 0);
+  await opsId(
+    await packages("REVISE", {
+      ...packageDraft,
+      id: packageId,
+      version: "1",
+      rooms: [{ label: "Quad sharing", price: "510.00" }],
+    }),
+  );
+  const revised = await detail();
+  assert.equal(revised.version, 2);
+  assert.equal(revised.rooms[0].per_person, "510.00");
+  assert.equal(revised.holds[0].version, 1);
+  assert.equal(revised.holds[0].price, "475.00");
+  assert.equal(revised.available, 0);
+  await pool.query(
+    "INSERT INTO authority.member_action_grant(membership_id,feature,action,allowed) SELECT id,'hajj.package-costs','View',false FROM identity.membership WHERE tenant_id=$1 AND user_id=$2",
+    [company, activeOwner],
+  );
+  const publicPackage = await detail();
+  assert.equal(publicPackage.costs, undefined);
+  assert.equal(publicPackage.costPerPerson, undefined);
+  assert.equal(publicPackage.margins, undefined);
+  await pool.query(
+    "DELETE FROM authority.member_action_grant g USING identity.membership m WHERE g.membership_id=m.id AND m.tenant_id=$1 AND m.user_id=$2 AND g.feature='hajj.package-costs'",
+    [company, activeOwner],
+  );
+  await opsId(await packages("CLOSE", { id: packageId }));
+  assert.equal((await detail()).status, "Closed");
+  const identityCases = await pool.query(
+    "SELECT count(*)::int AS n FROM public.service_case WHERE tenant_id=$1 AND status<>'Draft'",
+    [company],
+  );
+  assert.equal(identityCases.rows[0].n, 0);
+  console.log(
+    "PASS Hajj costing, authorized presentation, concurrent capacity limit, status filters and immutable room-price hold snapshots",
   );
   const live = await request("license-summary", { cookie: memberCookie });
   assert.equal(live.status, 200);

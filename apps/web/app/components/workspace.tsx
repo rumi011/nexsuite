@@ -22,6 +22,7 @@ export type SessionContext = {
   operationAreas?: string[];
   erpMenuPreview?: boolean;
   crmAreas?: string[];
+  hajjPackages?: boolean;
 };
 export function WorkspaceShell({
   context,

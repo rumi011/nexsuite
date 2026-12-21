@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { HajjPackagesController } from "./core/hajj-packages";
 import { OperationsController } from "./core/operations";
 import { CatalogController } from "./core/catalog";
 import { InitialAdminController } from "./core/initial-admin";
@@ -49,6 +50,7 @@ class HealthController {
     CompanyController,
     CatalogController,
     OperationsController,
+    HajjPackagesController,
     InitialAdminController,
     CompanyUsersController,
     SubscriptionBillingController,

@@ -192,6 +192,7 @@ try {
           "020_trial_entitlement_expansion",
           "021_crm_list_management",
           "022_traveller_intake",
+          "023_hajj_packages",
         ]) {
           await migrator.query(
             await readFile(
