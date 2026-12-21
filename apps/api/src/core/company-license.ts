@@ -60,6 +60,50 @@ export class CompanyLicenseController {
     return result.rows[0].value;
   }
 
+  @Post("trial-entitlements")
+  async expandTrial(
+    @Headers("cookie") cookie: string | undefined,
+    @Headers("origin") origin: string | undefined,
+    @Body() raw: unknown,
+  ) {
+    if (origin !== (process.env.NEX_WEB_ORIGIN ?? "http://localhost:3000"))
+      throw new ForbiddenException();
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+      throw new BadRequestException();
+    const body = raw as Record<string, unknown>;
+    const { version, reason } = body;
+    if (
+      typeof version !== "number" ||
+      !Number.isInteger(version) ||
+      version < 1 ||
+      version >= 2147483647 ||
+      typeof reason !== "string" ||
+      !reason.trim() ||
+      reason.length > 500
+    )
+      throw new BadRequestException(
+        "Provide the expected version and a reason.",
+      );
+    const result = await this.registry.query(
+      "SELECT authority.expand_trial_entitlements($1,$2,$3,$4,$5,$6) AS version",
+      [
+        this.token(cookie),
+        uuid(body.company),
+        uuid(body.id),
+        uuid(body.plan),
+        version,
+        reason.trim(),
+      ],
+      {
+        duplicate:
+          "The trial version or request conflicts with an existing change.",
+        invalid:
+          "Select a published, zero-priced plan that adds permissions without changing the trial period, quotas, or terms.",
+      },
+    );
+    return result.rows[0];
+  }
+
   @Post()
   async command(
     @Headers("cookie") cookie: string | undefined,

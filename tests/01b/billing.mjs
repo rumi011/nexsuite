@@ -12,6 +12,96 @@ export async function verifyBilling({
   otherTenant,
   companyCookie,
 }) {
+  const expansionCompany = randomUUID();
+  const period = (
+    await pool.query(
+      "INSERT INTO authority.company(id,slug,name) VALUES($1,'trial-expansion-fixture','Trial expansion fixture') RETURNING (clock_timestamp() AT TIME ZONE timezone)::date::text AS today, ((clock_timestamp() AT TIME ZONE timezone)::date+30)::text AS until",
+      [expansionCompany],
+    )
+  ).rows[0];
+  const zeroPlan = {
+    ...plan,
+    effectiveFrom: period.today,
+    effectiveTo: period.until,
+    fees: [{ ...plan.fees[0], amount: "0.00" }],
+  };
+  async function publishedTrial(data) {
+    const draft = await catalog("draft", data);
+    assert.equal(draft.status, 201);
+    const { id } = await draft.json();
+    assert.equal((await catalog("publish", { id })).status, 201);
+    return id;
+  }
+  const initialPlan = await publishedTrial({
+    ...zeroPlan,
+    name: "Unexpanded trial fixture",
+  });
+  const upgradedPlan = await publishedTrial({
+    ...zeroPlan,
+    name: "Expanded trial fixture",
+    modules: [...zeroPlan.modules, "operations"],
+    grants: {
+      ...zeroPlan.grants,
+      "operations.leads": ["View", "Create", "Edit Draft"],
+    },
+  });
+  const initial = await post(
+    "licenses",
+    {
+      company: expansionCompany,
+      id: randomUUID(),
+      plan: initialPlan,
+      startsOn: period.today,
+      operation: "TRIAL",
+      version: 0,
+      reason: "Synthetic initial trial",
+    },
+    platformCookie,
+  );
+  assert.equal(initial.status, 201);
+  const expansion = {
+    company: expansionCompany,
+    id: randomUUID(),
+    plan: upgradedPlan,
+    version: 1,
+    reason: "Synthetic expansion",
+  };
+  const amendment = (data, as = platformCookie) =>
+    post("licenses/trial-entitlements", data, as);
+  assert.equal((await amendment(expansion, companyCookie)).status, 403);
+  const doubled = await Promise.all([
+    amendment(expansion),
+    amendment(expansion),
+  ]);
+  for (const response of doubled) {
+    assert.equal(
+      response.status,
+      201,
+      response.ok ? undefined : await response.text(),
+    );
+    assert.deepEqual(await response.json(), { version: 2 });
+  }
+  assert.equal(
+    (await amendment({ ...expansion, id: randomUUID() })).status,
+    409,
+  );
+  const history = await pool.query(
+    "SELECT count(*)::int AS terms, count(*) FILTER (WHERE entitlement->'grants' ? 'operations.leads')::int AS expanded, bool_and(ends_at <= (SELECT original_end FROM authority.trial_entitlement_amendment WHERE change_id=$2)) AS bounded FROM authority.license_term WHERE company_id=$1",
+    [expansionCompany, expansion.id],
+  );
+  assert.deepEqual(history.rows, [{ terms: 2, expanded: 1, bounded: true }]);
+  const facts = (
+    await (
+      await request("licenses?company=" + expansionCompany, {
+        cookie: platformCookie,
+      })
+    ).json()
+  ).facts;
+  assert.equal(facts.state, "TRIAL");
+  assert.equal(facts.version, 2);
+  console.log(
+    "PASS zero-priced trial expansion preserves the original deadline, versions the entitlement and denies stale and company-realm writes",
+  );
   const company = randomUUID();
   const memberEmail = "billing-verification@example.invalid";
   const { today } = (
@@ -140,6 +230,11 @@ export async function verifyBilling({
     approved.ok ? undefined : await approved.text(),
   );
   assert.equal((await command("APPROVE", { invoice })).status, 201);
+  assert.equal(
+    (await amendment({ ...expansion, company, id: randomUUID(), version: 1 }))
+      .status,
+    400,
+  );
   const issued = await overview();
   assert.equal(issued.license.state, "ACTIVE");
   assert.equal(issued.license.version, 1);

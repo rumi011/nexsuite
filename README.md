@@ -126,3 +126,9 @@ At http://127.0.0.1:3120/login (start with `corepack.cmd pnpm review:uat`), use 
 ### Company users UAT
 
 Sign in as the provisioned Company Admin at http://127.0.0.1:3120/login and open **Manage company users**. Invite a fresh email with a contact phone and company login identifier. Send the one-time link privately; the recipient sets a password and signs in at the same login URL. To change a role or delegate listed actions, select **Save access**. A Company Admin can also disable a user or cancel an unused invitation. Existing pending requests can be explicitly applied or dismissed by Super Admin under **Company user seats**. Invitations release their seats after 24 hours. Existing email identities require a separate verified linking flow.
+
+### Main Company ERP UAT
+
+Use operations-uat@nexsuite.local at http://127.0.0.1:3120/login with its existing private password. This Company Admin tests both operational and CRM features on one company. The active published trial controls access; the full navigation preview does not grant business operations.
+
+An authorized Super Admin can expand a live zero-priced trial with POST /api/v1/auth/licenses/trial-entitlements after publishing a plan with additional grants and unchanged pricing, quotas and term settings. Send company, id (request UUID), plan, version (current access version) and reason. The amendment retains the original expiry and grace dates and records a new effective entitlement snapshot. Paid terms cannot use this workflow.
