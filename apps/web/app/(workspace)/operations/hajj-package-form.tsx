@@ -128,15 +128,38 @@ export function PackageForm({
       }
     }
     if (targetStep === 1) {
-      if (
-        get("travelFrom") &&
-        get("travelTo") &&
-        get("travelTo") < get("travelFrom")
-      ) {
+      const yearVal = current ? String(current.year) : get("year");
+      const season = seasons.find((s) => String(s.year) === yearVal);
+      const from = get("travelFrom");
+      const to = get("travelTo");
+      const dur = Number(get("duration") || "0");
+      if (from && to && to < from) {
         errs.travelTo = "Travel window end cannot precede its start.";
+      } else if (from && to && dur > 0) {
+        const spanDays =
+          Math.round(
+            (Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) /
+              86400000,
+          ) + 1;
+        if (dur > spanDays) {
+          errs.duration = `Duration cannot exceed the travel window (${spanDays} days).`;
+        }
+      }
+      if (season && from && from < season.starts_on) {
+        errs.travelFrom = `Travel start must be on or after ${formatDateDMY(season.starts_on)}.`;
+      }
+      if (season && to && to > season.ends_on) {
+        errs.travelTo = `Travel end must be on or before ${formatDateDMY(season.ends_on)}.`;
       }
       if (get("shifting") === "yes" && !get("aziziyah")) {
         errs.aziziyah = "Enter Aziziyah accommodation for a shifting package.";
+      }
+    }
+    if (targetStep === 2) {
+      const cap = Number(get("capacity") || "0");
+      const plannedVal = get("planned");
+      if (plannedVal && cap > 0 && Number(plannedVal) > cap) {
+        errs.planned = `Planned pilgrims cannot exceed capacity (${cap}).`;
       }
     }
     return errs;
