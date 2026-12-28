@@ -15,6 +15,7 @@ export type Season = { year: number; starts_on: string; ends_on: string };
 export type Card = {
   id: string;
   year: number;
+  version?: number;
   name: string;
   tier: string;
   duration: number;
@@ -23,9 +24,11 @@ export type Card = {
   available: number;
   starting: string;
   status: string;
+  has_image?: boolean;
 };
-export type Detail = Omit<Card, "starting"> & {
+export type Detail = Omit<Card, "starting" | "has_image"> & {
   version: number;
+  hasImage?: boolean;
   travel_from: string;
   travel_to: string;
   shifting: boolean;
@@ -36,6 +39,7 @@ export type Detail = Omit<Card, "starting"> & {
   inclusions: string;
   exclusions: string;
   terms: string;
+  meals?: string[];
   rooms: Room[];
   costs?: Cost[];
   costPerPerson?: string;
@@ -64,3 +68,11 @@ export type Listing = {
 };
 export const price = (currency: string, amount: string) =>
   currency + " " + amount;
+export const packageImageUrl = (id: string, version?: number) =>
+  "/api/v1/auth/hajj-packages?image=" +
+  encodeURIComponent(id) +
+  (version ? "&v=" + encodeURIComponent(String(version)) : "");
+export function formatDateDMY(iso: string): string {
+  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return match ? `${match[3]}-${match[2]}-${match[1]}` : iso;
+}

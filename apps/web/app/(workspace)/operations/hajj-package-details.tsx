@@ -1,5 +1,10 @@
 import { Button, StatusBadge } from "../../components/admin-ui";
-import { price, type Detail } from "./hajj-package-model";
+import {
+  formatDateDMY,
+  packageImageUrl,
+  price,
+  type Detail,
+} from "./hajj-package-model";
 
 export function PackageDetails({
   item,
@@ -18,13 +23,23 @@ export function PackageDetails({
         <div className="ns-list-toolbar">
           <StatusBadge state={item.status} />
         </div>
+        {item.hasImage && (
+          <div className="ns-package-detail-media">
+            <img
+              className="ns-package-detail-img"
+              src={packageImageUrl(item.id, item.version)}
+              alt={item.name}
+            />
+          </div>
+        )}
         <p>
           {item.year} Hajj · {item.tier} · {item.duration} estimated days ·{" "}
           {item.shifting ? "Shifting" : "Non-shifting"} · Version {item.version}
         </p>
         <p>
-          Travel window: {item.travel_from} to {item.travel_to} ·{" "}
-          {item.available} of {item.capacity} seats available
+          Travel window: {formatDateDMY(item.travel_from)} to{" "}
+          {formatDateDMY(item.travel_to)} · {item.available} of {item.capacity}{" "}
+          seats available
         </p>
       </section>
       <section className="ns-card">
@@ -53,6 +68,12 @@ export function PackageDetails({
       <section className="ns-card">
         <h2>Services</h2>
         <dl className="ns-package-details">
+          {!!item.meals?.length && (
+            <div>
+              <dt>Meals</dt>
+              <dd className="ns-package-text">{item.meals.join(", ")}</dd>
+            </div>
+          )}
           <div>
             <dt>Inclusions</dt>
             <dd className="ns-package-text">{item.inclusions}</dd>

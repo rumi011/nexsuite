@@ -1,24 +1,43 @@
+"use client";
+
 import { useState, type FormEvent } from "react";
 import { Button, Feedback, Field } from "../../components/admin-ui";
-import type { Cost, Detail, Room, Season } from "./hajj-package-model";
+import {
+  formatDateDMY,
+  packageImageUrl,
+  type Cost,
+  type Detail,
+  type Room,
+  type Season,
+} from "./hajj-package-model";
+import {
+  PackageImageCropper,
+  type PackageImageState,
+} from "./hajj-package-image-cropper";
+import { uploadPackageImage } from "./hajj-package-request";
 
 const steps = [
   "Basic Details",
-  "Travel & Accommodation",
+  "Travel & Room Accommodation",
   "Services & Costing",
-  "Room Prices & Terms",
   "Review",
 ];
+const mealOptions = [
+  { id: "breakfast", label: "Breakfast" },
+  { id: "lunch", label: "Lunch" },
+  { id: "dinner", label: "Dinner" },
+  { id: "snacks", label: "Snacks" },
+] as const;
 const moneyPattern = "\\d{1,12}(?:\\.\\d{1,2})?";
 
-function scaled(value: FormDataEntryValue | null, precision: number) {
+function scaled(value: FormDataEntryValue | null | string, precision: number) {
   const [whole = "0", fraction = ""] = String(value || "0").split(".");
   return BigInt(whole + fraction.padEnd(precision, "0"));
 }
 
 function amount(cents: bigint) {
   const digits = (cents < 0n ? -cents : cents).toString().padStart(3, "0");
-  return (cents < 0n ? "?" : "") + digits.slice(0, -2) + "." + digits.slice(-2);
+  return (cents < 0n ? "-" : "") + digits.slice(0, -2) + "." + digits.slice(-2);
 }
 
 const emptyRoom: Room = { line: 1, label: "", per_person: "" };
@@ -27,6 +46,36 @@ const emptyCost: Cost = {
   basis: "PERSON",
   quantity: "1",
   unit_cost: "",
+};
+
+type ReviewSnapshot = {
+  year: string;
+  name: string;
+  tier: string;
+  capacity: string;
+  shifting: boolean;
+  duration: string;
+  travelFrom: string;
+  travelTo: string;
+  itinerary: string;
+  makkah: string;
+  madinah: string;
+  aziziyah: string;
+  terms: string;
+  meals: string[];
+  inclusions: string;
+  exclusions: string;
+  planned: string;
+  costPerPerson: string;
+  startingPrice: string;
+  rooms: {
+    label: string;
+    price: string;
+    margin: string;
+    upgradeLabel: string;
+    upgradePrice: string;
+  }[];
+  costs: { label: string; basis: string; quantity: string; unitCost: string }[];
 };
 
 export function PackageForm({
@@ -46,127 +95,206 @@ export function PackageForm({
   const [costCount, setCostCount] = useState(current?.costs?.length ?? 1);
   const [step, setStep] = useState(0);
   const [issue, setIssue] = useState("");
-  const [summary, setSummary] = useState<{
-    name: string;
-    cost: string;
-    rooms: { label: string; price: string; margin: string }[];
-  }>();
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [uploading, setUploading] = useState(false);
+  const [imageState, setImageState] = useState<PackageImageState>({
+    action: current?.hasImage ? "KEEP" : "NONE",
+    ...(current?.hasImage
+      ? { previewUrl: packageImageUrl(current.id, current.version) }
+      : {}),
+  });
+  const [review, setReview] = useState<ReviewSnapshot>();
+
+  const isBusy = busy || uploading;
+
+  function validateStep(
+    form: HTMLFormElement,
+    targetStep: number,
+  ): Record<string, string> {
+    const errs: Record<string, string> = {};
+    const fields = new FormData(form);
     const get = (name: string) => String(fields.get(name) ?? "").trim();
-    setIssue("");
-    const inputs = event.currentTarget.querySelectorAll<
+    const inputs = form.querySelectorAll<
       HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
     >(
-      '[data-step="' +
-        step +
-        '"] input, [data-step="' +
-        step +
-        '"] select, [data-step="' +
-        step +
-        '"] textarea',
+      `[data-step="${targetStep}"] input, [data-step="${targetStep}"] select, [data-step="${targetStep}"] textarea`,
     );
     for (const input of inputs) {
-      if (input.disabled) continue;
-      if (!input.reportValidity()) return;
+      if (input.disabled || !input.name) continue;
       if (input.required && !input.value.trim()) {
-        setIssue("Fill in the required fields before continuing.");
-        input.focus();
-        return;
+        errs[input.name] = "This field is required.";
+      } else if (!input.checkValidity()) {
+        errs[input.name] = input.validationMessage || "Invalid value.";
       }
     }
-    if (step === 1 && get("travelTo") < get("travelFrom")) {
-      setIssue("Travel window end cannot precede its start.");
-      return;
+    if (targetStep === 1) {
+      if (
+        get("travelFrom") &&
+        get("travelTo") &&
+        get("travelTo") < get("travelFrom")
+      ) {
+        errs.travelTo = "Travel window end cannot precede its start.";
+      }
+      if (get("shifting") === "yes" && !get("aziziyah")) {
+        errs.aziziyah = "Enter Aziziyah accommodation for a shifting package.";
+      }
     }
-    if (step === 1 && get("shifting") === "yes" && !get("aziziyah")) {
-      setIssue("Enter Aziziyah accommodation for a shifting package.");
-      return;
-    }
-    const info = Object.fromEntries(
-      [
-        "name",
-        "tier",
-        "year",
-        "travelFrom",
-        "travelTo",
-        "duration",
-        "capacity",
-        "itinerary",
-        "makkah",
-        "madinah",
-        "aziziyah",
-        "inclusions",
-        "exclusions",
-        "terms",
-        "planned",
-      ].map((name) => [name, get(name)]),
-    );
+    return errs;
+  }
+
+  function buildSnapshot(form: HTMLFormElement): ReviewSnapshot {
+    const fields = new FormData(form);
+    const get = (name: string) => String(fields.get(name) ?? "").trim();
+    const meals = fields
+      .getAll("meals")
+      .map((m) => String(m))
+      .filter(Boolean);
+
     const rooms = Array.from({ length: roomCount }, (_, i) => ({
-      label: get("room" + i),
-      price: get("sell" + i),
-      upgradeLabel: get("upgrade" + i),
-      upgradePrice: get("upgradePrice" + i),
+      label: get(`roomLabel${i}`),
+      price: get(`roomPrice${i}`),
+      upgradeLabel: get(`upgradeLabel${i}`),
+      upgradePrice: get(`upgradePrice${i}`),
     }));
     const costs = Array.from({ length: costCount }, (_, i) => ({
-      label: get("cost" + i),
-      basis: get("basis" + i),
-      quantity: get("quantity" + i),
-      unitCost: get("buy" + i),
+      label: get(`costLabel${i}`),
+      basis: get(`costBasis${i}`),
+      quantity: get(`costQuantity${i}`),
+      unitCost: get(`costUnit${i}`),
     }));
+
+    const planned = get("planned");
+    const hasGroup = costs.some((c) => c.basis === "GROUP");
+    const divisor = BigInt(hasGroup && planned ? planned : "1");
+    const totalCents = costs.reduce((sum, cost) => {
+      const lineTotal = scaled(cost.quantity, 3) * scaled(cost.unitCost, 2);
+      const perPilgrim =
+        cost.basis === "GROUP" ? lineTotal : lineTotal * divisor;
+      return sum + (perPilgrim + 500n) / 1000n;
+    }, 0n);
+    const estimated = (totalCents + divisor / 2n) / divisor;
+
+    const sortedPrices = rooms
+      .map((r) => scaled(r.price, 2))
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    const startingPrice = sortedPrices.length
+      ? amount(sortedPrices[0]!)
+      : "0.00";
+
+    return {
+      year: current ? String(current.year) : get("year"),
+      name: get("name"),
+      tier: get("tier"),
+      capacity: get("capacity"),
+      shifting: get("shifting") === "yes",
+      duration: get("duration"),
+      travelFrom: get("travelFrom"),
+      travelTo: get("travelTo"),
+      itinerary: get("itinerary"),
+      makkah: get("makkah"),
+      madinah: get("madinah"),
+      aziziyah: get("aziziyah"),
+      terms: get("terms"),
+      meals,
+      inclusions: get("inclusions"),
+      exclusions: get("exclusions"),
+      planned,
+      costPerPerson: amount(estimated),
+      startingPrice,
+      rooms: rooms.map((room) => ({
+        ...room,
+        price: amount(scaled(room.price, 2)),
+        margin: amount(scaled(room.price, 2) - estimated),
+      })),
+      costs,
+    };
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isBusy) return;
+    const form = event.currentTarget;
+    setIssue("");
+    const errs = validateStep(form, step);
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs);
+      setIssue("Please fix the highlighted fields before continuing.");
+      return;
+    }
+    setFieldErrors({});
+
+    const snap = buildSnapshot(form);
     if (
       step === 2 &&
-      costs.some((cost) => cost.basis === "GROUP") &&
-      !info.planned
+      snap.costs.some((c) => c.basis === "GROUP") &&
+      !snap.planned
     ) {
-      setIssue(
-        "Enter the planned pilgrim count before adding whole-group costs.",
-      );
-      return;
-    }
-    if (
-      step === 3 &&
-      rooms.some(
-        (room) => Boolean(room.upgradeLabel) !== Boolean(room.upgradePrice),
-      )
-    ) {
-      setIssue(
-        "Enter both the upgrade name and its price, or leave both blank.",
-      );
-      return;
-    }
-    if (step === 3) {
-      const planned = BigInt(info.planned || "1");
-      const divisor = planned * 1000n;
-      const total = costs.reduce(
-        (sum, cost) =>
-          sum +
-          scaled(cost.quantity, 3) *
-            scaled(cost.unitCost, 2) *
-            (cost.basis === "GROUP" ? 1n : planned),
-        0n,
-      );
-      const estimated = (total + divisor / 2n) / divisor;
-      setSummary({
-        name: get("name"),
-        cost: amount(estimated),
-        rooms: rooms.map((room) => ({
-          label: room.label,
-          price: amount(scaled(room.price, 2)),
-          margin: amount(scaled(room.price, 2) - estimated),
-        })),
+      setFieldErrors({
+        planned:
+          "Enter planned pilgrims when a cost applies to the whole group.",
       });
+      setIssue("Please fix the highlighted fields before continuing.");
+      return;
     }
+
     if (step < steps.length - 1) {
+      if (step === 2) {
+        setReview(snap);
+      }
       setStep(step + 1);
       return;
     }
+
+    let uploadedImageId: string | undefined;
+    if (imageState.action === "UPLOAD" && imageState.blob) {
+      setUploading(true);
+      try {
+        const res = await uploadPackageImage(
+          imageState.blob,
+          imageState.filename ?? "package-cover.jpg",
+        );
+        uploadedImageId = res.imageId;
+      } catch (err) {
+        setIssue(
+          err instanceof Error
+            ? err.message
+            : "Unable to upload package image.",
+        );
+        setUploading(false);
+        return;
+      }
+      setUploading(false);
+    }
+
+    const finalSnap = review ?? snap;
     onSave({
-      ...info,
-      shifting: get("shifting") === "yes",
-      rooms,
-      costs,
+      year: finalSnap.year,
+      name: finalSnap.name,
+      tier: finalSnap.tier,
+      capacity: finalSnap.capacity,
+      shifting: finalSnap.shifting,
+      duration: finalSnap.duration,
+      travelFrom: finalSnap.travelFrom,
+      travelTo: finalSnap.travelTo,
+      itinerary: finalSnap.itinerary,
+      makkah: finalSnap.makkah,
+      madinah: finalSnap.madinah,
+      ...(finalSnap.aziziyah ? { aziziyah: finalSnap.aziziyah } : {}),
+      terms: finalSnap.terms,
+      meals: finalSnap.meals,
+      inclusions: finalSnap.inclusions,
+      exclusions: finalSnap.exclusions,
+      ...(finalSnap.planned ? { planned: finalSnap.planned } : {}),
+      rooms: finalSnap.rooms.map((r) => ({
+        label: r.label,
+        price: r.price,
+        ...(r.upgradeLabel && r.upgradePrice
+          ? { upgradeLabel: r.upgradeLabel, upgradePrice: r.upgradePrice }
+          : {}),
+      })),
+      costs: finalSnap.costs,
+      imageAction: imageState.action,
+      ...(uploadedImageId ? { imageId: uploadedImageId } : {}),
       ...(current
         ? {
             operation: "REVISE",
@@ -176,11 +304,10 @@ export function PackageForm({
         : { operation: "CREATE" }),
     });
   }
+
   return (
     <section className="ns-card">
-      <h2>
-        {current ? "Publish a new package version" : "New Hajj package draft"}
-      </h2>
+      <h2>{current ? "Publish a new package version" : "New Hajj Package"}</h2>
       {current && (
         <p>
           Existing selections keep their version and price. Capacity cannot fall
@@ -189,16 +316,25 @@ export function PackageForm({
       )}
       <ol className="ns-package-steps" aria-label="Package progress">
         {steps.map((label, index) => (
-          <li key={label} aria-current={index === step ? "step" : undefined}>
+          <li
+            key={label}
+            data-step-num={index + 1}
+            aria-current={index === step ? "step" : undefined}
+          >
             {label}
           </li>
         ))}
       </ol>
-      <form className="ns-package-form" noValidate onSubmit={submit}>
-        <h3>{steps[step]}</h3>
+      <form
+        className="ns-package-form"
+        noValidate
+        onSubmit={(e) => void submit(e)}
+      >
+        <h3 className="ns-section-heading">{steps[step]}</h3>
+
         <section data-step={0} hidden={step !== 0}>
           <div className="ns-registry-form">
-            <Field label="Hajj season">
+            <Field label="Hajj season *">
               <select
                 name="year"
                 defaultValue={current?.year ?? ""}
@@ -209,30 +345,43 @@ export function PackageForm({
                 {current && (
                   <option value={current.year}>{current.year}</option>
                 )}
-                {!current &&
-                  seasons.map((season) => (
-                    <option key={season.year} value={season.year}>
-                      {season.year} ({season.starts_on} to {season.ends_on})
-                    </option>
-                  ))}
+                {seasons.map((season) => (
+                  <option key={season.year} value={season.year}>
+                    {season.year} ({formatDateDMY(season.starts_on)} to{" "}
+                    {formatDateDMY(season.ends_on)})
+                  </option>
+                ))}
               </select>
+              {fieldErrors.year && (
+                <small className="ns-field-error">{fieldErrors.year}</small>
+              )}
             </Field>
-            <Field label="Package name">
+            <Field label="Package name *">
               <input
                 name="name"
                 maxLength={120}
                 defaultValue={current?.name}
                 required
               />
+              {fieldErrors.name && (
+                <small className="ns-field-error">{fieldErrors.name}</small>
+              )}
             </Field>
-            <Field label="Tier">
-              <select name="tier" defaultValue={current?.tier ?? "Standard"}>
+            <Field label="Tier *">
+              <select
+                name="tier"
+                defaultValue={current?.tier ?? "Standard"}
+                required
+              >
                 {["Economy", "Standard", "Premium", "Custom"].map((tier) => (
                   <option key={tier}>{tier}</option>
                 ))}
               </select>
+              {fieldErrors.tier && (
+                <small className="ns-field-error">{fieldErrors.tier}</small>
+              )}
             </Field>
-            <Field label="Capacity">
+            <Field label="Capacity *">
               <input
                 type="number"
                 name="capacity"
@@ -241,12 +390,24 @@ export function PackageForm({
                 defaultValue={current?.capacity}
                 required
               />
+              {fieldErrors.capacity && (
+                <small className="ns-field-error">{fieldErrors.capacity}</small>
+              )}
             </Field>
           </div>
+          <PackageImageCropper
+            currentImageUrl={
+              current?.hasImage
+                ? packageImageUrl(current.id, current.version)
+                : undefined
+            }
+            onChange={setImageState}
+          />
         </section>
+
         <section data-step={1} hidden={step !== 1}>
           <div className="ns-registry-form">
-            <Field label="Accommodation movement">
+            <Field label="Accommodation movement *">
               <select
                 name="shifting"
                 defaultValue={current?.shifting ? "yes" : "no"}
@@ -255,248 +416,403 @@ export function PackageForm({
                 <option value="yes">Shifting</option>
               </select>
             </Field>
-            <Field label="Estimated duration (days)">
+            <Field label="Estimated duration (days) *">
               <input
                 type="number"
                 name="duration"
                 min={1}
-                max={999999}
+                max={365}
                 defaultValue={current?.duration}
                 required
               />
+              {fieldErrors.duration && (
+                <small className="ns-field-error">{fieldErrors.duration}</small>
+              )}
             </Field>
-            <Field label="Travel window starts">
+            <Field label="Travel window start *">
               <input
                 type="date"
                 name="travelFrom"
                 defaultValue={current?.travel_from}
                 required
               />
+              {fieldErrors.travelFrom && (
+                <small className="ns-field-error">
+                  {fieldErrors.travelFrom}
+                </small>
+              )}
             </Field>
-            <Field label="Travel window ends">
+            <Field label="Travel window end *">
               <input
                 type="date"
                 name="travelTo"
                 defaultValue={current?.travel_to}
                 required
               />
+              {fieldErrors.travelTo && (
+                <small className="ns-field-error">{fieldErrors.travelTo}</small>
+              )}
             </Field>
-            {(
-              [
-                ["itinerary", "Itinerary summary", current?.itinerary, 1500],
-                ["makkah", "Makkah accommodation", current?.makkah, 500],
-                ["madinah", "Madinah accommodation", current?.madinah, 500],
-                [
-                  "aziziyah",
-                  "Aziziyah accommodation (required if shifting)",
-                  current?.aziziyah,
-                  500,
-                ],
-              ] as const
-            ).map(([name, label, value, max]) => (
-              <Field label={label} key={name}>
-                <textarea
-                  name={name}
-                  rows={2}
-                  maxLength={max}
-                  defaultValue={value}
-                  required={name !== "aziziyah"}
-                />
-              </Field>
-            ))}
+            <Field label="Itinerary summary *">
+              <textarea
+                name="itinerary"
+                maxLength={1500}
+                rows={3}
+                defaultValue={current?.itinerary}
+                required
+              />
+              {fieldErrors.itinerary && (
+                <small className="ns-field-error">
+                  {fieldErrors.itinerary}
+                </small>
+              )}
+            </Field>
+            <Field label="Makkah accommodation *">
+              <textarea
+                name="makkah"
+                maxLength={500}
+                rows={2}
+                defaultValue={current?.makkah}
+                required
+              />
+              {fieldErrors.makkah && (
+                <small className="ns-field-error">{fieldErrors.makkah}</small>
+              )}
+            </Field>
+            <Field label="Madinah accommodation *">
+              <textarea
+                name="madinah"
+                maxLength={500}
+                rows={2}
+                defaultValue={current?.madinah}
+                required
+              />
+              {fieldErrors.madinah && (
+                <small className="ns-field-error">{fieldErrors.madinah}</small>
+              )}
+            </Field>
+            <Field label="Aziziyah accommodation (if shifting)">
+              <textarea
+                name="aziziyah"
+                maxLength={500}
+                rows={2}
+                defaultValue={current?.aziziyah}
+              />
+              {fieldErrors.aziziyah && (
+                <small className="ns-field-error">{fieldErrors.aziziyah}</small>
+              )}
+            </Field>
+            <Field label="Terms and conditions *">
+              <textarea
+                name="terms"
+                maxLength={1500}
+                rows={3}
+                defaultValue={current?.terms}
+                required
+              />
+              {fieldErrors.terms && (
+                <small className="ns-field-error">{fieldErrors.terms}</small>
+              )}
+            </Field>
           </div>
         </section>
+
         <section data-step={2} hidden={step !== 2}>
+          <div>
+            <strong>Meals included</strong>
+            <div className="ns-meal-checks">
+              {mealOptions.map((meal) => (
+                <label key={meal.id}>
+                  <input
+                    type="checkbox"
+                    name="meals"
+                    value={meal.id}
+                    defaultChecked={current?.meals?.includes(meal.id) ?? false}
+                  />
+                  {meal.label}
+                </label>
+              ))}
+            </div>
+          </div>
           <div className="ns-registry-form">
-            <Field label="Included services">
+            <Field label="Included services *">
               <textarea
                 name="inclusions"
-                rows={2}
                 maxLength={1500}
-                required
+                rows={3}
                 defaultValue={current?.inclusions}
+                required
               />
+              {fieldErrors.inclusions && (
+                <small className="ns-field-error">
+                  {fieldErrors.inclusions}
+                </small>
+              )}
             </Field>
-            <Field label="Exclusions">
+            <Field label="Excluded services *">
               <textarea
                 name="exclusions"
-                rows={2}
                 maxLength={1500}
-                required
+                rows={3}
                 defaultValue={current?.exclusions}
+                required
               />
+              {fieldErrors.exclusions && (
+                <small className="ns-field-error">
+                  {fieldErrors.exclusions}
+                </small>
+              )}
             </Field>
-          </div>
-          <fieldset>
-            <legend>Estimated buying costs (internal)</legend>
-            <Field label="Planned pilgrim count (required for group costs)">
+            <Field label="Planned pilgrims (for group costs)">
               <input
-                name="planned"
                 type="number"
+                name="planned"
                 min={1}
                 max={999999}
                 defaultValue={current?.planned}
               />
+              {fieldErrors.planned && (
+                <small className="ns-field-error">{fieldErrors.planned}</small>
+              )}
             </Field>
-            {Array.from({ length: costCount }, (_, i) => {
-              const cost = current?.costs?.[i] ?? emptyCost;
-              return (
-                <div className="ns-registry-form" key={i}>
-                  <Field label={"Cost line " + (i + 1)}>
-                    <input
-                      name={"cost" + i}
-                      maxLength={120}
-                      defaultValue={cost.label}
-                      required
-                    />
-                  </Field>
-                  <Field label="Cost basis">
-                    <select name={"basis" + i} defaultValue={cost.basis}>
-                      <option value="PERSON">Per pilgrim</option>
-                      <option value="GROUP">Whole group</option>
-                    </select>
-                  </Field>
-                  <Field label="Quantity">
-                    <input
-                      name={"quantity" + i}
-                      inputMode="decimal"
-                      pattern={"(?=.*[1-9])\\d{1,9}(?:\\.\\d{1,3})?"}
-                      defaultValue={cost.quantity}
-                      required
-                    />
-                  </Field>
-                  <Field label="Estimated unit cost">
-                    <input
-                      name={"buy" + i}
-                      inputMode="decimal"
-                      pattern={moneyPattern}
-                      defaultValue={cost.unit_cost}
-                      required
-                    />
-                  </Field>
-                </div>
-              );
-            })}
+          </div>
+
+          <h4>Cost lines</h4>
+          {Array.from({ length: costCount }, (_, index) => {
+            const cost = current?.costs?.[index] ?? emptyCost;
+            return (
+              <fieldset key={index} className="ns-registry-form">
+                <legend>Cost line {index + 1}</legend>
+                <Field label="Item *">
+                  <input
+                    name={`costLabel${index}`}
+                    maxLength={120}
+                    defaultValue={cost.label}
+                    required
+                  />
+                </Field>
+                <Field label="Basis *">
+                  <select name={`costBasis${index}`} defaultValue={cost.basis}>
+                    <option value="PERSON">Per pilgrim</option>
+                    <option value="GROUP">Whole group</option>
+                  </select>
+                </Field>
+                <Field label="Quantity *">
+                  <input
+                    name={`costQuantity${index}`}
+                    pattern="(?=.*[1-9])\d{1,9}(?:\.\d{1,3})?"
+                    defaultValue={cost.quantity}
+                    required
+                  />
+                </Field>
+                <Field label="Unit cost *">
+                  <input
+                    name={`costUnit${index}`}
+                    pattern={moneyPattern}
+                    defaultValue={cost.unit_cost}
+                    required
+                  />
+                </Field>
+              </fieldset>
+            );
+          })}
+          <div className="ns-list-toolbar">
             <Button
               type="button"
               disabled={costCount >= 30}
               onClick={() => setCostCount(costCount + 1)}
             >
               Add cost line
-            </Button>{" "}
+            </Button>
             {costCount > 1 && (
               <Button type="button" onClick={() => setCostCount(costCount - 1)}>
-                Remove last cost line
+                Remove last cost
               </Button>
             )}
-          </fieldset>
-        </section>
-        <section data-step={3} hidden={step !== 3}>
-          <fieldset>
-            <legend>Room sharing and selling prices</legend>
-            {Array.from({ length: roomCount }, (_, i) => {
-              const room = current?.rooms[i] ?? emptyRoom;
-              return (
-                <div className="ns-registry-form" key={i}>
-                  <Field label={"Room option " + (i + 1)}>
-                    <input
-                      name={"room" + i}
-                      maxLength={100}
-                      defaultValue={room.label}
-                      required
-                    />
-                  </Field>
-                  <Field label="Selling price per person">
-                    <input
-                      name={"sell" + i}
-                      inputMode="decimal"
-                      pattern={moneyPattern}
-                      defaultValue={room.per_person}
-                      required
-                    />
-                  </Field>
-                  <Field label="Optional upgrade">
-                    <input
-                      name={"upgrade" + i}
-                      maxLength={100}
-                      defaultValue={room.upgrade_label}
-                    />
-                  </Field>
-                  <Field label="Upgrade price per person">
-                    <input
-                      name={"upgradePrice" + i}
-                      inputMode="decimal"
-                      pattern={moneyPattern}
-                      defaultValue={room.upgrade_price}
-                    />
-                  </Field>
-                </div>
-              );
-            })}
+          </div>
+
+          <h4>Room-sharing options & selling prices</h4>
+          {Array.from({ length: roomCount }, (_, index) => {
+            const room = current?.rooms[index] ?? emptyRoom;
+            return (
+              <fieldset key={index} className="ns-registry-form">
+                <legend>Room option {index + 1}</legend>
+                <Field label="Room label *">
+                  <input
+                    name={`roomLabel${index}`}
+                    maxLength={100}
+                    defaultValue={room.label}
+                    required
+                  />
+                </Field>
+                <Field label="Selling price per person *">
+                  <input
+                    name={`roomPrice${index}`}
+                    pattern={moneyPattern}
+                    defaultValue={room.per_person}
+                    required
+                  />
+                </Field>
+                <Field label="Optional upgrade label">
+                  <input
+                    name={`upgradeLabel${index}`}
+                    maxLength={100}
+                    defaultValue={room.upgrade_label}
+                  />
+                </Field>
+                <Field label="Optional upgrade price">
+                  <input
+                    name={`upgradePrice${index}`}
+                    pattern={moneyPattern}
+                    defaultValue={room.upgrade_price}
+                  />
+                </Field>
+              </fieldset>
+            );
+          })}
+          <div className="ns-list-toolbar">
             <Button
               type="button"
               disabled={roomCount >= 30}
               onClick={() => setRoomCount(roomCount + 1)}
             >
               Add room option
-            </Button>{" "}
+            </Button>
             {roomCount > 1 && (
               <Button type="button" onClick={() => setRoomCount(roomCount - 1)}>
-                Remove last room option
+                Remove last room
               </Button>
             )}
-          </fieldset>
-          <Field label="Terms">
-            <textarea
-              name="terms"
-              rows={2}
-              maxLength={1500}
-              required
-              defaultValue={current?.terms}
-            />
-          </Field>
+          </div>
         </section>
-        {step === 4 && summary && (
-          <section>
-            <h4>{summary.name}</h4>
-            <p>
-              Estimated cost per person: {summary.cost}{" "}
-              {current?.currency ?? "(company currency)"}
-            </p>
-            <ul>
-              {summary.rooms.map((room, index) => (
-                <li key={index}>
-                  {room.label}: {room.price} per person ? estimated margin{" "}
-                  {room.margin}
-                </li>
-              ))}
-            </ul>
-            <p>Estimates exclude taxes and optional upgrades.</p>
-          </section>
-        )}
+
+        <section data-step={3} hidden={step !== 3}>
+          {review && (
+            <div className="ns-review-grid">
+              <div className="ns-review-card">
+                <div className="ns-review-card-head">
+                  <strong>1. Basic Details</strong>
+                  <Button type="button" onClick={() => setStep(0)}>
+                    Edit
+                  </Button>
+                </div>
+                {imageState.previewUrl && imageState.action !== "REMOVE" && (
+                  <div className="ns-package-detail-media">
+                    <img
+                      className="ns-package-detail-img"
+                      src={imageState.previewUrl}
+                      alt={review.name}
+                    />
+                  </div>
+                )}
+                <p>
+                  {review.year} Hajj · {review.name} · {review.tier} · Capacity{" "}
+                  {review.capacity}
+                </p>
+              </div>
+
+              <div className="ns-review-card">
+                <div className="ns-review-card-head">
+                  <strong>2. Travel & Room Accommodation</strong>
+                  <Button type="button" onClick={() => setStep(1)}>
+                    Edit
+                  </Button>
+                </div>
+                <p>
+                  {review.shifting ? "Shifting" : "Non-shifting"} ·{" "}
+                  {review.duration} days · {formatDateDMY(review.travelFrom)} to{" "}
+                  {formatDateDMY(review.travelTo)}
+                </p>
+                <p>
+                  <strong>Itinerary:</strong> {review.itinerary}
+                </p>
+                <p>
+                  <strong>Makkah:</strong> {review.makkah}
+                </p>
+                <p>
+                  <strong>Madinah:</strong> {review.madinah}
+                </p>
+                {review.aziziyah && (
+                  <p>
+                    <strong>Aziziyah:</strong> {review.aziziyah}
+                  </p>
+                )}
+                <p>
+                  <strong>Terms:</strong> {review.terms}
+                </p>
+              </div>
+
+              <div className="ns-review-card">
+                <div className="ns-review-card-head">
+                  <strong>3. Services, Costing & Room Prices</strong>
+                  <Button type="button" onClick={() => setStep(2)}>
+                    Edit
+                  </Button>
+                </div>
+                <p>
+                  <strong>Meals:</strong>{" "}
+                  {review.meals.length ? review.meals.join(", ") : "None"}
+                </p>
+                <p>
+                  <strong>Included:</strong> {review.inclusions}
+                </p>
+                <p>
+                  <strong>Excluded:</strong> {review.exclusions}
+                </p>
+                <p>
+                  <strong>Estimated buying cost per person:</strong>{" "}
+                  {review.costPerPerson} · <strong>Starting price:</strong>{" "}
+                  {review.startingPrice}
+                </p>
+                <ul>
+                  {review.rooms.map((room, i) => (
+                    <li key={i}>
+                      {room.label}: selling {room.price} (estimated margin{" "}
+                      {room.margin})
+                      {room.upgradeLabel && room.upgradePrice
+                        ? ` · Upgrade: ${room.upgradeLabel} (${room.upgradePrice})`
+                        : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+        </section>
+
         {issue && <Feedback error>{issue}</Feedback>}
         <div className="ns-list-toolbar">
+          <Button type="button" disabled={isBusy} onClick={onCancel}>
+            Cancel
+          </Button>
           {step > 0 && (
             <Button
               type="button"
+              disabled={isBusy}
               onClick={() => {
                 setIssue("");
+                setFieldErrors({});
                 setStep(step - 1);
               }}
             >
               Back
             </Button>
           )}
-          <Button disabled={busy}>
-            {step < steps.length - 1
-              ? "Continue"
-              : current
-                ? "Publish new version"
-                : "Save draft"}
-          </Button>
-          <Button type="button" onClick={onCancel}>
-            Cancel
-          </Button>
+          {step < steps.length - 1 ? (
+            <Button type="submit" disabled={isBusy}>
+              Next
+            </Button>
+          ) : (
+            <Button type="submit" disabled={isBusy}>
+              {uploading
+                ? "Uploading image…"
+                : busy
+                  ? "Saving…"
+                  : current
+                    ? "Save Revision"
+                    : "Create Package"}
+            </Button>
+          )}
         </div>
       </form>
     </section>

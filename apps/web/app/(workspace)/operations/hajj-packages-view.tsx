@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useState } from "react";
 import {
@@ -11,7 +11,7 @@ import { ListSearch } from "../../components/list-tools";
 
 import Link from "next/link";
 import { packageRequest as request } from "./hajj-package-request";
-import { price, type Listing } from "./hajj-package-model";
+import { packageImageUrl, price, type Listing } from "./hajj-package-model";
 
 export const packagePath = "/company-erp/hajj-packages";
 
@@ -109,12 +109,24 @@ export function HajjPackagesView() {
           <ul className="ns-package-grid">
             {listing.items.map((item) => (
               <li key={item.id} className="ns-package-card">
-                <div className="ns-package-cover" aria-hidden="true">
-                  <span>{item.year} Hajj</span>
-                </div>
+                {item.has_image ? (
+                  <div className="ns-package-cover-media">
+                    <img
+                      className="ns-package-cover-img"
+                      src={packageImageUrl(item.id, item.version)}
+                      alt={item.name}
+                    />
+                  </div>
+                ) : (
+                  <div className="ns-package-cover" aria-hidden="true">
+                    <span>{item.year} Hajj</span>
+                  </div>
+                )}
                 <div className="ns-package-card-content">
                   <div className="ns-package-card-meta">
-                    <span>{item.tier}</span>
+                    <span>
+                      {item.year} Hajj · {item.tier}
+                    </span>
                     <StatusBadge state={item.status} />
                   </div>
                   <h2>{item.name}</h2>
